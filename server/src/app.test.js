@@ -1,0 +1,367 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, test, after, before } from 'node:test';
+import * as XLSX from 'xlsx';
+import { readLeumitReport } from './excel.js';
+
+const dbFile = path.join(os.tmpdir(), `studio-arrivals-${process.pid}.db`);
+process.env.STUDIO_DB = dbFile;
+
+const { createApp } = await import('./index.js');
+
+let server;
+let base;
+
+before(async () => {
+  server = createApp().listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(dbFile, { force: true });
+});
+
+async function login(username) {
+  const response = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password: username }),
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  return body.token;
+}
+
+function auth(token, extra = {}) {
+  return { ...extra, Authorization: `Bearer ${token}` };
+}
+
+describe('studio api', { concurrency: false }, () => {
+test('sample November arrivals use the latest open commitment', async () => {
+  const token = await login('inshape');
+  const response = await fetch(`${base}/api/state`, { headers: auth(token) });
+  const state = await response.json();
+  const november = state.arrivals.filter((arrival) => arrival.date.startsWith('2026-11'));
+  const ronit = november.filter((arrival) => arrival.id_number === '012345678');
+  assert.deepEqual(
+    ronit.map((arrival) => [arrival.date, arrival.commitment_number, arrival.visit_number, arrival.status]),
+    [
+      ['2026-11-02', 'C-1002', 1, 'ok'],
+      ['2026-11-09', 'C-1002', 2, 'ok'],
+      ['2026-11-16', 'C-1002', 3, 'ok'],
+    ],
+  );
+  const michal = november.filter((arrival) => arrival.name === 'מיכל לוי');
+  assert.equal(michal[0].treatment_label, 'גיל שלישי');
+  assert.equal(michal[2].commitment_number, 'C-2002');
+  assert.equal(november.find((arrival) => arrival.date === '2026-11-05').status, 'no_commitment');
+  assert.equal(november.find((arrival) => arrival.date === '2026-11-06').status, 'unknown_name');
+  const tamar = state.commitments.find((item) => item.commitment_number === 'C-7001');
+  const orit = state.commitments.find((item) => item.commitment_number === 'C-6001');
+  assert.equal(tamar.commitment_status, 'overflow');
+  assert.equal(orit.commitment_status, 'full');
+  assert.ok(state.months.includes('2026-10'));
+  assert.ok(state.months.includes('2026-11'));
+  assert.ok(state.months.includes('2026-12'));
+});
+
+test('a secretary can record an arrival but cannot change patients', async () => {
+  const token = await login('inshape');
+  const created = await fetch(`${base}/api/arrivals`, {
+    method: 'POST',
+    headers: auth(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ date: '25/11/2026', patient_name: 'נועה פרץ' }),
+  });
+  assert.equal(created.status, 201);
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  const visit = state.arrivals.find((arrival) => arrival.date === '2026-11-25');
+  assert.equal(visit.commitment_number, 'C-5001');
+  assert.equal(visit.visit_number, 2);
+  assert.equal(visit.id_number, '067890123');
+
+  const blocked = await fetch(`${base}/api/patients`, {
+    method: 'POST',
+    headers: auth(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ id_number: '111111111', name: 'חדשה', phone: '' }),
+  });
+  assert.equal(blocked.status, 403);
+});
+
+test('two secretaries can keep separate rows in the same month', async () => {
+  const token = await login('inshape');
+  const later = await fetch(`${base}/api/arrivals`, {
+    method: 'POST',
+    headers: auth(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ date: '28/11/2026', patient_name: 'נועה פרץ', sheet_row: 30 }),
+  });
+  const laterBody = await later.json();
+  assert.equal(later.status, 201);
+  assert.equal(laterBody.sheet_row, 30);
+
+  const taken = await fetch(`${base}/api/arrivals`, {
+    method: 'POST',
+    headers: auth(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ date: '27/11/2026', patient_name: 'שרה ביטון', sheet_row: 30 }),
+  });
+  const takenBody = await taken.json();
+  assert.equal(taken.status, 409);
+  assert.match(takenBody.error, /כבר נשמרה/);
+
+  const before = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  const maxRow = Math.max(...before.arrivals
+    .filter((arrival) => arrival.date.startsWith('2026-11'))
+    .map((arrival) => arrival.sheet_row));
+  const appended = await fetch(`${base}/api/arrivals`, {
+    method: 'POST',
+    headers: auth(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ date: '26/11/2026', patient_name: 'שרה ביטון' }),
+  });
+  const appendedBody = await appended.json();
+  assert.equal(appended.status, 201);
+  assert.equal(appendedBody.sheet_row, maxRow + 1);
+  assert.ok(appendedBody.sheet_row > 30);
+
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  const november = state.arrivals.filter((arrival) => arrival.date.startsWith('2026-11'));
+  assert.equal(november.find((arrival) => arrival.id === laterBody.id).sheet_row, 30);
+  assert.equal(november.some((arrival) => arrival.sheet_row === 29), false);
+  assert.equal(new Set(november.map((arrival) => arrival.sheet_row)).size, november.length);
+});
+
+test('manager import keeps a leading zero and the monthly file uses Date1 onward', async () => {
+  const token = await login('manager');
+  const csv = Buffer.from('שם,ת.ז,טלפון\nליאור חדשה,090123456,050-9998877\nבלי תעודה,,050\n', 'utf8');
+  const form = new FormData();
+  form.set('file', new File([csv], 'patients.csv', { type: 'text/csv' }));
+  const imported = await fetch(`${base}/api/patients/import`, {
+    method: 'POST',
+    headers: auth(token),
+    body: form,
+  });
+  const summary = await imported.json();
+  assert.equal(imported.status, 200);
+  assert.equal(summary.inserted, 1);
+  assert.equal(summary.errors.length, 1);
+
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  assert.ok(state.patients.some((patient) => patient.id_number === '090123456'));
+
+  const exported = await fetch(`${base}/api/export?month=2026-11`, { headers: auth(token) });
+  const bytes = Buffer.from(await exported.arrayBuffer());
+  const workbook = XLSX.read(bytes);
+  assert.equal(workbook.SheetNames[0], 'בוט');
+  const sheet = workbook.Sheets['בוט'];
+  assert.equal(sheet.A1.v, 'ID');
+  assert.equal(sheet.B1.v, 'Commitment');
+  assert.equal(sheet.C1.v, 'Workshop');
+  assert.equal(sheet.D1.v, 'Date1');
+  assert.equal(sheet.M1.v, 'Date10');
+  assert.equal(sheet.N1.v, 'AutomationStatus');
+  assert.equal(sheet.O1.v, 'ClientName');
+  const report = readLeumitReport(bytes, 'report.xlsx');
+  const next = report.find((row) => row.commitment_number === 'C-1002');
+  assert.equal(report.some((row) => row.commitment_number === 'C-1001'), false);
+  assert.equal(report.some((row) => row.person_name === 'יעל כהן'), false);
+  assert.equal(report.some((row) => row.person_name === 'ענת לא ברשימה'), false);
+  assert.equal(next.id_number, '012345678');
+  assert.equal(next.person_name, 'רונית אברהם');
+  assert.deepEqual(next.dates, ['2026-11-02', '2026-11-09', '2026-11-16']);
+  const tamar = report.find((row) => row.commitment_number === 'C-7001');
+  assert.deepEqual(tamar.dates, ['2026-11-12']);
+  const grid = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+  assert.equal(grid.find((row) => row.Commitment === 'C-1002').Workshop, 22200);
+  assert.equal(grid.find((row) => row.Commitment === 'C-1002').AutomationStatus, '');
+
+  const absent = await fetch(
+    `${base}/api/absentees?month=2026-11&from=2026-11-21&to=2026-11-30`,
+    { headers: auth(token) },
+  );
+  const absence = await absent.json();
+  assert.equal(absent.status, 200);
+  assert.ok(absence.rows.some((row) => row.name === 'רונית אברהם'));
+  assert.equal(absence.rows.some((row) => row.name === 'נועה פרץ'), false);
+  assert.equal(absence.rows.some((row) => row.name === 'שרה ביטון'), false);
+});
+
+test('the owner board matches a Leumit report to opened commitments', async () => {
+  const secretary = await login('inshape');
+  const blocked = await fetch(`${base}/api/owner/studios`, { headers: auth(secretary) });
+  assert.equal(blocked.status, 403);
+
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['ID', 'Commitment', 'Workshop', 'Date1', 'Date2', 'Date10', 'ClientName'],
+    ['211744578', '1228819573', '22200', 46280, '', '', 'הודיה חקקאין'],
+    ['206207961', '129617405', '22200', 46303, 46320, '', 'חיה פרידמן'],
+  ]);
+  sheet.D2.t = 'n';
+  sheet.D3.t = 'n';
+  sheet.E3.t = 'n';
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'בוט');
+  const report = readLeumitReport(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), 'report.xlsx');
+  assert.equal(report.length, 2);
+  assert.equal(report.find((row) => row.commitment_number === '1228819573').dates[0], '2026-09-15');
+  assert.deepEqual(report.find((row) => row.commitment_number === '129617405').dates, ['2026-10-08', '2026-10-25']);
+
+  const token = await login('owner');
+  const studios = await (await fetch(`${base}/api/owner/studios`, { headers: auth(token) })).json();
+  assert.deepEqual(studios.map((studio) => studio.name), ['אינשייפ', 'סטודיו מיקס', 'ביתר 2']);
+
+  const form = new FormData();
+  form.set('file', new File([XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })], 'report.xlsx'));
+  const uploaded = await fetch(`${base}/api/owner/studios/inshape/report`, {
+    method: 'POST',
+    headers: auth(token),
+    body: form,
+  });
+  const uploadBody = await uploaded.json();
+  assert.equal(uploaded.status, 200);
+  assert.equal(uploadBody.imported, 2);
+  assert.equal(uploadBody.withDates, 2);
+
+  const csv = Buffer.from('שם,ת.ז,טלפון,מספר התחייבות,סוג התחייבות,התחייבות מחודש\nהודיה חקקאין,211744578,050,1228819573,דיאטנית,09/2026\n', 'utf8');
+  const commitments = new FormData();
+  commitments.set('file', new File([csv], 'commitments.csv', { type: 'text/csv' }));
+  const imported = await fetch(`${base}/api/owner/studios/inshape/commitments`, {
+    method: 'POST',
+    headers: auth(token),
+    body: commitments,
+  });
+  assert.equal(imported.status, 200);
+
+  const board = await (await fetch(`${base}/api/owner/studios/inshape?year=2026`, { headers: auth(token) })).json();
+  const opened = board.groups.find((group) => group.month === '2026-09').opened[0];
+  assert.equal(opened.patient_name, 'הודיה חקקאין');
+  assert.equal(opened.reported, 1);
+  assert.equal(opened.in_report, true);
+  const only = board.groups.find((group) => group.month === '2026-10').reportedOnly[0];
+  assert.equal(only.commitment_number, '129617405');
+  assert.equal(only.reported, 2);
+  assert.equal(board.registry[0].eligible, 'לא');
+
+  const registry = await fetch(`${base}/api/owner/studios/inshape/registry?year=2026`, { headers: auth(token) });
+  const registryBook = XLSX.read(Buffer.from(await registry.arrayBuffer()));
+  const registryRows = XLSX.utils.sheet_to_json(registryBook.Sheets[registryBook.SheetNames[0]], { defval: '' });
+  assert.equal(registryRows[0]['מימשה זכאות'], 'לא');
+  assert.equal(registryRows[0]['ספטמבר 2026'], 'כן');
+});
+
+test('arrivals download is an excel workbook for one month or the whole file', async () => {
+  const token = await login('inshape');
+  const one = await fetch(`${base}/api/arrivals/export?month=2026-11`, { headers: auth(token) });
+  assert.equal(one.status, 200);
+  assert.match(one.headers.get('content-type'), /spreadsheet/);
+  assert.match(one.headers.get('content-disposition'), /arrivals-2026-11\.xlsx/);
+  const oneBook = XLSX.read(Buffer.from(await one.arrayBuffer()));
+  assert.deepEqual(oneBook.SheetNames, ['נובמבר 2026']);
+  assert.equal(oneBook.Workbook.Views[0].RTL, true);
+  const november = oneBook.Sheets['נובמבר 2026'];
+  assert.equal(november.A1.v, 'תאריך');
+  assert.equal(november.G1.v, 'סטטוס');
+  const rows = XLSX.utils.sheet_to_json(november, { defval: '' });
+  const ronit = rows.find((row) => row['ת.ז'] === '012345678' && row['תאריך'] === '02/11/2026');
+  assert.equal(ronit['שם'], 'רונית אברהם');
+  assert.equal(ronit['סוג טיפול'], 'דיאטנית');
+  assert.equal(ronit['מספר התחייבות'], 'C-1002');
+  assert.equal(ronit['מספר הגעה'], '1');
+  assert.equal(ronit['סטטוס'], '✔ תקין');
+  const unknown = rows.find((row) => row['שם'] === 'ענת לא ברשימה');
+  assert.equal(unknown['סטטוס'], '⚠ השם לא נמצא ברשימה');
+
+  const all = await fetch(`${base}/api/arrivals/export`, { headers: auth(token) });
+  assert.equal(all.status, 200);
+  const allBook = XLSX.read(Buffer.from(await all.arrayBuffer()));
+  assert.ok(allBook.SheetNames.includes('אוקטובר 2026'));
+  assert.ok(allBook.SheetNames.includes('נובמבר 2026'));
+  assert.ok(allBook.SheetNames.includes('דצמבר 2026'));
+  assert.ok(allBook.SheetNames.length > 1);
+  const october = XLSX.utils.sheet_to_json(allBook.Sheets['אוקטובר 2026'], { defval: '' });
+  assert.equal(october[0]['שם'], 'יעל כהן');
+  assert.equal(october[0]['תאריך'], '08/10/2026');
+
+  const empty = await fetch(`${base}/api/arrivals/export?month=01/2026`, { headers: auth(token) });
+  const emptyBook = XLSX.read(Buffer.from(await empty.arrayBuffer()));
+  assert.deepEqual(emptyBook.SheetNames, ['ינואר 2026']);
+  assert.equal(emptyBook.Sheets['ינואר 2026'].A1.v, 'תאריך');
+  assert.equal(XLSX.utils.sheet_to_json(emptyBook.Sheets['ינואר 2026']).length, 0);
+
+  const bad = await fetch(`${base}/api/arrivals/export?month=nope`, { headers: auth(token) });
+  assert.equal(bad.status, 400);
+});
+
+test('each studio secretary sees only her own sheet, and the manager switches studios', async () => {
+  const inshape = await login('inshape');
+  const mix = await login('mix');
+  await login('beitar');
+
+  const mixState = await (await fetch(`${base}/api/state`, { headers: auth(mix) })).json();
+  assert.equal(mixState.user.studio, 'mix');
+  assert.deepEqual(mixState.studios.map((studio) => studio.id), ['mix']);
+  assert.equal(mixState.patients.length, 0);
+  assert.equal(mixState.arrivals.length, 0);
+
+  const inshapeState = await (await fetch(`${base}/api/state`, { headers: auth(inshape) })).json();
+  const someArrival = inshapeState.arrivals[0];
+  const foreign = await fetch(`${base}/api/arrivals/${someArrival.id}`, { method: 'DELETE', headers: auth(mix) });
+  assert.equal(foreign.status, 404);
+
+  // A header cannot move a secretary to another studio.
+  const spoofed = await (await fetch(`${base}/api/state`, { headers: auth(mix, { 'X-Studio': 'inshape' }) })).json();
+  assert.equal(spoofed.arrivals.length, 0);
+
+  const manager = await login('manager');
+  const created = await fetch(`${base}/api/patients`, {
+    method: 'POST',
+    headers: auth(manager, { 'Content-Type': 'application/json', 'X-Studio': 'mix' }),
+    body: JSON.stringify({ id_number: '012345678', name: 'רונית במיקס', phone: '' }),
+  });
+  assert.equal(created.status, 201);
+  const managerState = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'mix' }) })).json();
+  assert.equal(managerState.studios.length, 3);
+  assert.deepEqual(managerState.patients.map((patient) => patient.name), ['רונית במיקס']);
+
+  const after = await (await fetch(`${base}/api/state`, { headers: auth(inshape) })).json();
+  assert.equal(after.patients.find((patient) => patient.id_number === '012345678').name, 'רונית אברהם');
+});
+
+test('a studio link opens that studio sheet, and a new link cuts off the old one', async () => {
+  const manager = await login('manager');
+  const listed = await (await fetch(`${base}/api/links`, { headers: auth(manager) })).json();
+  assert.deepEqual(listed.links.map((link) => link.studio), ['inshape', 'mix', 'beitar']);
+  const mix = listed.links.find((link) => link.studio === 'mix');
+  assert.ok(mix.key.length >= 20);
+
+  const secretary = await login('mix');
+  const forbidden = await fetch(`${base}/api/links`, { headers: auth(secretary) });
+  assert.equal(forbidden.status, 403);
+
+  const openLink = (key) => fetch(`${base}/api/link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  });
+  const opened = await openLink(mix.key);
+  assert.equal(opened.status, 200);
+  const { token, user } = await opened.json();
+  assert.equal(user.studio, 'mix');
+  assert.equal(user.role, 'secretary');
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token, { 'X-Studio': 'inshape' }) })).json();
+  assert.equal(state.user.studio, 'mix');
+  assert.deepEqual(state.studios.map((studio) => studio.id), ['mix']);
+
+  assert.equal((await openLink('not-a-real-key')).status, 404);
+  assert.equal((await openLink('')).status, 404);
+
+  const renewed = await (await fetch(`${base}/api/links/mix/renew`, { method: 'POST', headers: auth(manager) })).json();
+  assert.notEqual(renewed.key, mix.key);
+  assert.equal((await openLink(mix.key)).status, 404);
+  assert.equal((await fetch(`${base}/api/state`, { headers: auth(token) })).status, 401);
+  assert.equal((await openLink(renewed.key)).status, 200);
+  const others = await (await fetch(`${base}/api/links`, { headers: auth(manager) })).json();
+  assert.equal(others.links.find((link) => link.studio === 'inshape').key, listed.links.find((link) => link.studio === 'inshape').key);
+});
+});

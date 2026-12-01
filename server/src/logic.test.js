@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  assignArrivals,
+  buildMonthlyReport,
+  buildOwnerBoard,
+  findAbsentees,
+  normalizeId,
+  parseDateInput,
+  parseMonthInput,
+  parseType,
+} from './logic.js';
+
+const patients = [
+  { id_number: '012345678', name: 'רונית אברהם', phone: '050' },
+  { id_number: '023456789', name: 'מיכל לוי', phone: '052' },
+  { id_number: '034567890', name: 'יעל כהן', phone: '054' },
+  { id_number: '078901234', name: 'תמר גלישה', phone: '052' },
+];
+
+const commitments = [
+  { commitment_number: 'C-1001', patient_id: '012345678', type: 'dietitian', valid_from: '2026-09', valid_until: '2026-12', prior_arrivals: 9 },
+  { commitment_number: 'C-1002', patient_id: '012345678', type: 'dietitian', valid_from: '2026-11', valid_until: '2027-02', prior_arrivals: 0 },
+  { commitment_number: 'C-2001', patient_id: '023456789', type: 'children', valid_from: '2026-10', valid_until: '2027-01', prior_arrivals: 8 },
+  { commitment_number: 'C-2002', patient_id: '023456789', type: 'senior', valid_from: '2026-11', valid_until: '2027-02', prior_arrivals: 0 },
+  { commitment_number: 'C-3001', patient_id: '034567890', type: 'dietitian', valid_from: '2026-08', valid_until: '2026-10', prior_arrivals: 0 },
+  { commitment_number: 'C-3002', patient_id: '034567890', type: 'children', valid_from: '2026-12', valid_until: '2027-03', prior_arrivals: 0 },
+  { commitment_number: 'C-7001', patient_id: '078901234', type: 'children', valid_from: '2026-11', valid_until: '2026-11', prior_arrivals: 10 },
+];
+
+const arrivals = [
+  { id: 1, date: '2026-11-02', patient_id: '012345678', patient_name: 'רונית אברהם' },
+  { id: 2, date: '2026-11-09', patient_id: '012345678', patient_name: 'רונית אברהם' },
+  { id: 3, date: '2026-11-16', patient_id: '012345678', patient_name: 'רונית אברהם' },
+  { id: 4, date: '2026-11-03', patient_id: '023456789', patient_name: 'מיכל לוי' },
+  { id: 5, date: '2026-11-10', patient_id: '023456789', patient_name: 'מיכל לוי' },
+  { id: 6, date: '2026-11-17', patient_id: '023456789', patient_name: 'מיכל לוי' },
+  { id: 7, date: '2026-10-08', patient_id: '034567890', patient_name: 'יעל כהן' },
+  { id: 8, date: '2026-11-05', patient_id: '034567890', patient_name: 'יעל כהן' },
+  { id: 9, date: '2026-12-03', patient_id: '034567890', patient_name: 'יעל כהן' },
+  { id: 10, date: '2026-11-06', patient_id: null, patient_name: 'ענת לא ברשימה' },
+  { id: 11, date: '2026-11-12', patient_id: '078901234', patient_name: 'תמר גלישה' },
+  { id: 12, date: '2026-11-01', patient_id: '012345678', patient_name: 'רונית אברהם' },
+];
+
+function byId(result, id) {
+  return result.arrivals.find((arrival) => arrival.id === id);
+}
+
+function commitment(result, number) {
+  return result.commitments.find((item) => item.commitment_number === number);
+}
+
+test('an arrival uses the latest commitment that is still inside its three months', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.deepEqual(
+    [byId(result, 12), byId(result, 1), byId(result, 2)].map((item) => [item.commitment_number, item.visit_number, item.status]),
+    [
+      ['C-1002', 1, 'ok'],
+      ['C-1002', 2, 'ok'],
+      ['C-1002', 3, 'ok'],
+    ],
+  );
+  assert.equal(commitment(result, 'C-1001').valid_until, '2026-11');
+  assert.equal(commitment(result, 'C-1001').used, 9);
+  assert.equal(commitment(result, 'C-1002').used, 4);
+});
+
+test('a later inserted row does not jump ahead of an earlier date', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 12).date, '2026-11-01');
+  assert.equal(byId(result, 12).visit_number, 1);
+  assert.equal(byId(result, 1).visit_number, 2);
+});
+
+test('when two commitments overlap, the newer one is used and its type follows', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 4).commitment_number, 'C-2002');
+  assert.equal(byId(result, 4).treatment_label, 'גיל שלישי');
+  assert.equal(byId(result, 6).commitment_number, 'C-2002');
+  assert.equal(byId(result, 6).visit_number, 3);
+});
+
+test('a date outside every commitment stays unassigned without marking other months as overflow', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 8).status, 'no_commitment');
+  assert.equal(byId(result, 7).commitment_number, 'C-3001');
+  assert.equal(byId(result, 9).commitment_number, 'C-3002');
+  assert.equal(commitment(result, 'C-3001').commitment_status, 'active');
+  assert.equal(commitment(result, 'C-3002').commitment_status, 'active');
+});
+
+test('an unknown name is flagged even if a date would otherwise match', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 10).status, 'unknown_name');
+  assert.equal(byId(result, 10).commitment_number, '');
+});
+
+test('a full commitment still receives the next visit and is marked overflow', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 11).commitment_number, 'C-7001');
+  assert.equal(byId(result, 11).visit_number, 11);
+  assert.equal(byId(result, 11).status, 'overflow');
+  assert.equal(commitment(result, 'C-7001').commitment_status, 'overflow');
+  assert.equal(commitment(result, 'C-7001').used, 11);
+  assert.equal(commitment(result, 'C-7001').remaining, 0);
+});
+
+test('the third month is used when no newer commitment exists', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  assert.equal(byId(result, 7).commitment_number, 'C-3001');
+  assert.equal(commitment(result, 'C-3001').valid_until, '2026-10');
+  assert.equal(byId(result, 8).status, 'no_commitment');
+  assert.equal(byId(result, 9).commitment_number, 'C-3002');
+});
+
+test('same-day arrivals keep insertion order on the latest commitment', () => {
+  const sameDay = [
+    { id: 2, date: '2026-11-02', patient_id: '012345678', patient_name: 'רונית' },
+    { id: 1, date: '2026-11-02', patient_id: '012345678', patient_name: 'רונית' },
+  ];
+  const onlyFirst = commitments.filter((item) => item.commitment_number === 'C-1001' || item.commitment_number === 'C-1002');
+  const result = assignArrivals(patients, onlyFirst, sameDay);
+  assert.equal(byId(result, 1).commitment_number, 'C-1002');
+  assert.equal(byId(result, 1).visit_number, 1);
+  assert.equal(byId(result, 2).commitment_number, 'C-1002');
+  assert.equal(byId(result, 2).visit_number, 2);
+});
+
+test('monthly report packs that month\'s dates from Date1', () => {
+  const result = assignArrivals(patients, commitments, arrivals);
+  const report = buildMonthlyReport(result.arrivals, '2026-11');
+  const second = report.find((row) => row.commitment_number === 'C-1002');
+  assert.equal(report.some((row) => row.commitment_number === 'C-1001'), false);
+  assert.equal(second.name, 'רונית אברהם');
+  assert.deepEqual(second.dates.slice(0, 3), ['2026-11-01', '2026-11-02', '2026-11-09']);
+});
+
+test('absentees are commitments opened in the month with no arrival in the date range', () => {
+  const rows = findAbsentees(patients, commitments, arrivals, '2026-11', '2026-11-21', '2026-11-30');
+  const names = rows.map((row) => row.name);
+  assert.ok(names.includes('רונית אברהם'));
+  assert.equal(names.includes('יעל כהן'), false);
+  const early = findAbsentees(patients, commitments, arrivals, '2026-11', '2026-11-01', '2026-11-10');
+  assert.equal(early.some((row) => row.name === 'רונית אברהם'), false);
+});
+
+test('ids keep leading zeros and short digit strings pad to 9', () => {
+  assert.equal(normalizeId('012345678'), '012345678');
+  assert.equal(normalizeId('12345678'), '012345678');
+  assert.equal(normalizeId('1234567890'), '');
+  assert.equal(normalizeId('12a'), '');
+});
+
+test('dates and commitment types accept the formats secretaries actually type', () => {
+  assert.equal(parseDateInput('02/11/2026'), '2026-11-02');
+  assert.equal(parseDateInput('2026-11-02'), '2026-11-02');
+  assert.equal(parseDateInput('31/02/2026'), '');
+  assert.equal(parseMonthInput('11/2026'), '2026-11');
+  assert.equal(parseMonthInput('נובמבר 2026'), '2026-11');
+  assert.equal(parseMonthInput('2026-11-02'), '2026-11');
+  assert.equal(parseType('גיל שלישי'), 'senior');
+  assert.equal(parseType('ילדים'), 'children');
+  assert.equal(parseType('אחר'), '');
+});
+
+test('owner board counts Leumit dates and eligibility after five openings in a year', () => {
+  const opened = [
+    ['C-1', '2026-01'],
+    ['C-2', '2026-03'],
+    ['C-3', '2026-03'],
+    ['C-4', '2026-06'],
+    ['C-5', '2026-09'],
+    ['C-6', '2025-11'],
+  ].map(([commitment_number, commitment_month], index) => ({
+    commitment_number,
+    commitment_month,
+    patient_id: index === 5 ? '023456789' : '012345678',
+    patient_name: index === 5 ? 'מיכל לוי' : 'רונית אברהם',
+    phone: '050',
+    type: 'dietitian',
+  }));
+  const reports = [
+    { commitment_number: 'C-1', id_number: '012345678', person_name: 'רונית אברהם', dates: ['2026-01-04', '2026-01-11'] },
+    { commitment_number: '0099', id_number: '034567890', person_name: 'יעל כהן', dates: ['2026-10-02'] },
+  ];
+  const board = buildOwnerBoard(opened, reports, '2026');
+  const ronit = board.registry.find((row) => row.patient_id === '012345678');
+  assert.equal(ronit.opened, 5);
+  assert.equal(ronit.eligible, 'כן');
+  assert.equal(ronit.marks['2026-03'], 2);
+  assert.equal(board.registry.some((row) => row.patient_id === '023456789'), false);
+  const january = board.groups.find((group) => group.month === '2026-01');
+  assert.equal(january.opened[0].reported, 2);
+  assert.equal(january.opened[0].in_report, true);
+  const october = board.groups.find((group) => group.month === '2026-10');
+  assert.equal(october.reportedOnly[0].commitment_number, '0099');
+  assert.equal(october.reportedOnly[0].reported, 1);
+  assert.equal(board.summary.reported, 1);
+  assert.equal(board.summary.eligibility, 1);
+  const matched = buildOwnerBoard(
+    [{ ...opened[0], commitment_number: '99' }],
+    [{ commitment_number: '0099', id_number: '012345678', person_name: 'רונית אברהם', dates: ['2026-01-04', '2026-01-11'] }],
+    '2026',
+  );
+  assert.equal(matched.groups.find((group) => group.month === '2026-01').opened[0].reported, 2);
+  assert.equal(matched.summary.reportOnly, 0);
+});
