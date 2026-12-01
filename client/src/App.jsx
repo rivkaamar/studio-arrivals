@@ -882,7 +882,7 @@ export default function App() {
 
   if (getLinkKey() && !token) {
     return linkError
-      ? <main className="login-page"><div className="login-card"><h1>הגעות לסדנאות</h1><p className="login-error">{linkError}</p></div></main>
+      ? <main className="login-page"><div className="login-card"><h1>הגעות לאומית</h1><p className="login-error">{linkError}</p></div></main>
       : <div className="loading">טוען את הגיליון...</div>;
   }
   if (!token) return <Login onSubmit={login} error={loginError} />;
@@ -894,7 +894,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="logo" aria-hidden="true"><span /><span /><span /></span>
-          <span>הגעות לסדנאות</span>
+          <span>הגעות לאומית</span>
         </div>
         {manager && state.studios?.length > 1 ? (
           <label className="studio-pick">

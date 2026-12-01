@@ -23,7 +23,7 @@ export default function Login({ onSubmit, error }) {
           <span />
           <span />
         </div>
-        <h1>הגעות לסדנאות</h1>
+        <h1>הגעות לאומית</h1>
         <p className="login-sub">
           {import.meta.env.DEV ? 'ניהול הגעות מול התחייבויות לאומית. אב-טיפוס מקומי עם נתוני דוגמה.' : 'ניהול הגעות מול התחייבויות לאומית.'}
         </p>
