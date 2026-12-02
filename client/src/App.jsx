@@ -321,6 +321,11 @@ function buildColumns(view, patients) {
     locked('treatment_label', 'סוג טיפול', 120, true),
     locked('commitment_number', 'מספר התחייבות', 150, true),
     {
+      ...locked('commitment_month', 'התחייבות מחודש', 120, true),
+      getValue: (row) => formatMonth(row.commitment_month),
+      getEditValue: (row) => formatMonth(row.commitment_month),
+    },
+    {
       ...locked('visit_number', 'מספר הגעה', 110, true),
       getValue: (row) => (row.visit_number == null ? '' : String(row.visit_number)),
     },

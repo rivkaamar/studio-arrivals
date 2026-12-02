@@ -61,6 +61,8 @@ test('an arrival uses the latest commitment that is still inside its three month
       ['C-1002', 3, 'ok'],
     ],
   );
+  assert.equal(byId(result, 12).commitment_month, commitment(result, 'C-1002').commitment_month);
+  assert.equal(byId(result, 10).commitment_month, '');
   assert.equal(commitment(result, 'C-1001').valid_until, '2026-11');
   assert.equal(commitment(result, 'C-1001').used, 9);
   assert.equal(commitment(result, 'C-1002').used, 4);

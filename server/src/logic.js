@@ -196,6 +196,7 @@ export function assignArrivals(patients, commitments, arrivals) {
       treatment_type: '',
       treatment_label: '',
       commitment_number: '',
+      commitment_month: '',
       visit_number: null,
       status: 'unknown_name',
       status_label: ARRIVAL_STATUS.unknown_name,
@@ -221,6 +222,7 @@ export function assignArrivals(patients, commitments, arrivals) {
     enriched.treatment_type = target.type;
     enriched.treatment_label = TREATMENT_TYPES[target.type] || target.type;
     enriched.commitment_number = target.commitment_number;
+    enriched.commitment_month = openedMonth(target);
     enriched.visit_number = visitNumber;
     if (visitNumber > 10) enriched.status = 'overflow';
     else if (visitNumber === 10) enriched.status = 'last';
