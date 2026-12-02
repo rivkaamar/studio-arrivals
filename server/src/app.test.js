@@ -132,6 +132,35 @@ test('two secretaries can keep separate rows in the same month', async () => {
   assert.equal(new Set(november.map((arrival) => arrival.sheet_row)).size, november.length);
 });
 
+test('commitments import adds a new patient from the same row and reads חודש פתיחה', async () => {
+  const token = await login('manager');
+  const csv = Buffer.from(
+    [
+      'שם,ת"ז,טלפון,מספר התחייבות,סוג התחייבות,חודש פתיחה,הגעות קודמות',
+      'חנה חדשה,011122233,050-1231234,C-9001,דיאטנית,12/2026,0',
+      'לא תקינה,022233344,050-0000000,C-9002,משהו אחר,12/2026,0',
+    ].join('\n'),
+    'utf8',
+  );
+  const form = new FormData();
+  form.set('file', new File([csv], 'commitments.csv', { type: 'text/csv' }));
+  const response = await fetch(`${base}/api/commitments/import`, { method: 'POST', headers: auth(token), body: form });
+  const summary = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(summary.inserted, 1);
+  assert.equal(summary.patients_added, 1);
+  assert.equal(summary.errors.length, 1);
+
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  const hana = state.patients.find((patient) => patient.id_number === '011122233');
+  assert.equal(hana?.name, 'חנה חדשה');
+  assert.equal(hana?.phone, '050-1231234');
+  const commitment = state.commitments.find((row) => row.commitment_number === 'C-9001');
+  assert.equal(commitment?.commitment_month, '2026-12');
+  // The rejected row must not leave its patient behind.
+  assert.equal(state.patients.some((patient) => patient.id_number === '022233344'), false);
+});
+
 test('manager import keeps a leading zero and the monthly file uses Date1 onward', async () => {
   const token = await login('manager');
   const csv = Buffer.from('שם,ת.ז,טלפון\nליאור חדשה,090123456,050-9998877\nבלי תעודה,,050\n', 'utf8');

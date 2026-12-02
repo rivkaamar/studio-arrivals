@@ -20,6 +20,8 @@ const HEADER_MAP = {
   'סוג טיפול': 'type',
   type: 'type',
   'התחייבות מחודש': 'commitment_month',
+  'חודש פתיחה': 'commitment_month',
+  'חודש פתיחת התחייבות': 'commitment_month',
   'תקפה מחודש': 'valid_from',
   מחודש: 'valid_from',
   מתאריך: 'valid_from',

@@ -269,57 +269,78 @@ export function createApp() {
     ]);
     let inserted = 0;
     let updated = 0;
+    let patientsAdded = 0;
     const errors = [];
-    for (const row of rows) {
-      try {
-        const fields = requireCommitmentFields(req.studio, {
-          commitment_number: row.commitment_number,
-          patient_id: row.id_number,
-          type: row.type,
-          commitment_month: row.commitment_month || row.valid_from,
-          prior_arrivals: row.prior_arrivals === '' || row.prior_arrivals == null ? 0 : row.prior_arrivals,
-        });
-        const existing = get(
-          'SELECT commitment_number FROM commitments WHERE studio_id = ? AND commitment_number = ?',
+    const importRow = (row) => {
+      // A patient who is not on the list yet is added from the name and phone on the same row.
+      // The row runs in one transaction, so a rejected commitment does not leave her behind.
+      const patientId = normalizeId(row.id_number);
+      const patientName = String(row.name || '').trim();
+      let addedPatient = false;
+      if (patientId && patientName && !get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, patientId)) {
+        run(
+          'INSERT INTO patients (studio_id, id_number, name, phone) VALUES (?, ?, ?, ?)',
+          req.studio,
+          patientId,
+          patientName,
+          String(row.phone || '').trim(),
+        );
+        addedPatient = true;
+      }
+      const fields = requireCommitmentFields(req.studio, {
+        commitment_number: row.commitment_number,
+        patient_id: row.id_number,
+        type: row.type,
+        commitment_month: row.commitment_month || row.valid_from,
+        prior_arrivals: row.prior_arrivals === '' || row.prior_arrivals == null ? 0 : row.prior_arrivals,
+      });
+      const existing = get(
+        'SELECT commitment_number FROM commitments WHERE studio_id = ? AND commitment_number = ?',
+        req.studio,
+        fields.commitment_number,
+      );
+      if (existing) {
+        run(
+          `UPDATE commitments
+           SET patient_id = ?, type = ?, commitment_month = ?, valid_from = ?, valid_until = ?, prior_arrivals = ?
+           WHERE studio_id = ? AND commitment_number = ?`,
+          fields.patient_id,
+          fields.type,
+          fields.commitment_month,
+          fields.valid_from,
+          fields.valid_until,
+          fields.prior_arrivals,
           req.studio,
           fields.commitment_number,
         );
-        if (existing) {
-          run(
-            `UPDATE commitments
-             SET patient_id = ?, type = ?, commitment_month = ?, valid_from = ?, valid_until = ?, prior_arrivals = ?
-             WHERE studio_id = ? AND commitment_number = ?`,
-            fields.patient_id,
-            fields.type,
-            fields.commitment_month,
-            fields.valid_from,
-            fields.valid_until,
-            fields.prior_arrivals,
-            req.studio,
-            fields.commitment_number,
-          );
-          updated += 1;
-        } else {
-          run(
-            `INSERT INTO commitments
-              (studio_id, commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            req.studio,
-            fields.commitment_number,
-            fields.patient_id,
-            fields.type,
-            fields.commitment_month,
-            fields.valid_from,
-            fields.valid_until,
-            fields.prior_arrivals,
-          );
-          inserted += 1;
-        }
+      } else {
+        run(
+          `INSERT INTO commitments
+            (studio_id, commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          req.studio,
+          fields.commitment_number,
+          fields.patient_id,
+          fields.type,
+          fields.commitment_month,
+          fields.valid_from,
+          fields.valid_until,
+          fields.prior_arrivals,
+        );
+      }
+      return { addedPatient, updatedCommitment: Boolean(existing) };
+    };
+    for (const row of rows) {
+      try {
+        const result = withTransaction(() => importRow(row));
+        if (result.addedPatient) patientsAdded += 1;
+        if (result.updatedCommitment) updated += 1;
+        else inserted += 1;
       } catch (error) {
         errors.push({ row: row.__row, message: error.message || 'שורה לא תקינה' });
       }
     }
-    res.json({ inserted, updated, errors });
+    res.json({ inserted, updated, patients_added: patientsAdded, errors });
   }));
 
   app.post('/api/arrivals', requireUser, requireSheet, asyncRoute((req, res) => {

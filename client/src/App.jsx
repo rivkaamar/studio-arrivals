@@ -859,6 +859,7 @@ export default function App() {
       const summary = await api.post(`/api/${kind}/import`, body);
       await reload();
       const parts = [`נוספו ${summary.inserted}`, `עודכנו ${summary.updated}`];
+      if (summary.patients_added) parts.push(`נוספו ${summary.patients_added} מטופלות חדשות`);
       if (summary.errors?.length) {
         const details = summary.errors.slice(0, 3).map((item) => `שורה ${item.row}: ${item.message}`).join(' · ');
         showToast(`${parts.join(', ')}. ${summary.errors.length} שגיאות. ${details}`, 'error');
