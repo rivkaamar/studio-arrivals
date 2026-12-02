@@ -458,4 +458,60 @@ test('the bot connector needs the manager-made key and edits through the sheet r
   assert.equal((await secret(renewed.key)).status, 401);
   assert.equal((await mcp(renewed.key, 'tools/list')).status, 401);
 });
+test('the one-time Google Sheets move previews, then adds only what is missing', async () => {
+  const manager = await login('manager');
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['תאריך הגעה', 'שם', 'ת.ז', 'מספר התחייבות'],
+    ['02/11/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
+    ['11/09/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
+    ['16/11/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
+    ['10/11/2026', 'לא ידועה', '', ''],
+    ['31/02/2026', 'גוגלית שנייה', '700000002', ''],
+  ]), 'חודש 11');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['שם', 'ת.ז', 'טלפון', 'מספר התחייבות', 'תקפה מחודש', 'תקפה עד חודש', 'הגעות קודמות'],
+    ['גוגלית ראשונה', '700000001', '050-1', 'G-1', 'אוקטובר', 'נובמבר', '4'],
+  ]), 'התחייבויות');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['שם', 'ת.ז', 'טלפון'],
+    ['גוגלית שנייה', '700000002', '050-2'],
+  ]), 'מאגר');
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  const send = async (apply) => {
+    const body = new FormData();
+    body.append('file', new Blob([buffer]), 'old.xlsx');
+    if (apply) body.append('apply', '1');
+    const response = await fetch(`${base}/api/import/google-sheet`, { method: 'POST', headers: auth(manager, { 'X-Studio': 'beitar' }), body });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+
+  const preview = await send(false);
+  assert.equal(preview.applied, false);
+  assert.equal(preview.arrivals.new, 3);
+  assert.deepEqual(preview.arrivals.new_by_month, { '2026-11': 3 });
+  assert.equal(preview.problems.swapped_date.count, 1);
+  assert.equal(preview.problems.no_id.count, 1);
+  assert.equal(preview.problems.bad_date.count, 1);
+  assert.equal(preview.commitments.new, 1);
+  assert.equal(preview.patients.new, 2);
+  let state = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
+  assert.equal(state.arrivals.length, 0);
+
+  const applied = await send(true);
+  assert.equal(applied.applied, true);
+  state = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
+  const commitment = state.commitments.find((item) => item.commitment_number === 'G-1');
+  assert.equal(commitment.commitment_month, '2026-10');
+  assert.equal(commitment.used, 7);
+  assert.deepEqual(state.arrivals.map((item) => item.visit_number), [5, 6, 7]);
+
+  const again = await send(true);
+  assert.equal(again.arrivals.new, 0);
+  assert.equal(again.arrivals.already_in_app, 3);
+  const log = await (await fetch(`${base}/api/changes`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
+  assert.equal(log[1].action, 'import_google_sheet');
+  assert.equal(log[1].after.arrival_ids.length, 3);
+});
 });

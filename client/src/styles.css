@@ -1008,3 +1008,9 @@ p.note.board-pad {
 }
 .studio-pick select { cursor: pointer; font-family: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.import-dialog { max-height: 86vh; overflow-y: auto; }
+.import-summary { margin: 0 0 14px; padding-inline-start: 20px; line-height: 1.7; }
+.import-problems { margin: 0 0 10px; }
+.import-problems summary { cursor: pointer; color: #b06000; }
+.import-problems ul { margin: 6px 0 0; padding-inline-start: 20px; font-size: 13px; color: #5f6368; max-height: 160px; overflow-y: auto; }

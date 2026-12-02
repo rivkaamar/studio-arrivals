@@ -399,6 +399,8 @@ export default function App() {
   const [links, setLinks] = useState(null);
   const [copiedLink, setCopiedLink] = useState('');
   const [botKey, setBotKey] = useState(null);
+  const [sheetImport, setSheetImport] = useState(null);
+  const googleFile = useRef(null);
   const toastTimer = useRef(null);
   const patientFile = useRef(null);
   const commitmentFile = useRef(null);
@@ -813,6 +815,34 @@ export default function App() {
     });
   }
 
+  async function previewGoogleSheet(file) {
+    const body = new FormData();
+    body.append('file', file);
+    setSheetImport({ file, busy: true });
+    try {
+      setSheetImport({ file, summary: await api.post('/api/import/google-sheet', body) });
+    } catch (error) {
+      setSheetImport(null);
+      showToast(error.message, 'error');
+    }
+  }
+
+  async function applyGoogleSheet() {
+    const body = new FormData();
+    body.append('file', sheetImport.file);
+    body.append('apply', '1');
+    setSheetImport((current) => ({ ...current, busy: true }));
+    try {
+      const summary = await api.post('/api/import/google-sheet', body);
+      setSheetImport(null);
+      await reload();
+      showToast(`הועברו ${summary.arrivals.new} הגעות, ${summary.commitments.new} התחייבויות ו-${summary.patients.new} מטופלות`);
+    } catch (error) {
+      setSheetImport((current) => ({ ...current, busy: false }));
+      showToast(error.message, 'error');
+    }
+  }
+
   async function importFile(kind, file) {
     const body = new FormData();
     body.append('file', file);
@@ -979,6 +1009,7 @@ export default function App() {
                   <button type="button" onClick={() => { setMenuOpen(false); downloadTemplate('commitments', 'תבנית-התחייבויות.xlsx'); }}>הורדת תבנית התחייבויות</button>
                   <button type="button" onClick={openLinks}>קישורים לסטודיואים...</button>
                   <button type="button" onClick={openBotKey}>חיבור לבוט...</button>
+                  <button type="button" onClick={() => { setMenuOpen(false); googleFile.current?.click(); }}>העברה מגוגל שיטס...</button>
                   <div className="menu-gap" />
                 </>
               ) : null}
@@ -1048,6 +1079,17 @@ export default function App() {
           const file = event.target.files?.[0];
           event.target.value = '';
           if (file) importFile('patients', file);
+        }}
+      />
+      <input
+        ref={googleFile}
+        hidden
+        type="file"
+        accept=".xlsx"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) previewGoogleSheet(file);
         }}
       />
       <input
@@ -1222,6 +1264,54 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button type="button" className="ghost" onClick={() => setLinks(null)}>סגירה</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {sheetImport && state ? (
+        <div className="modal-back">
+          <div className="modal wide import-dialog" role="dialog" aria-label="העברה מגוגל שיטס">
+            <h2>העברה מגוגל שיטס · {state.studios?.find((studio) => studio.id === state.user.studio)?.name}</h2>
+            {!sheetImport.summary ? <p className="note">קוראת את הקובץ...</p> : (() => {
+              const summary = sheetImport.summary;
+              const problems = summary.problems;
+              const months = Object.entries(summary.arrivals.new_by_month).sort().map(([month, count]) => `${formatMonthTab(month)}: ${count}`).join(' · ');
+              const list = (kind, title) => (problems[kind].count ? (
+                <details className="import-problems">
+                  <summary>{title}: {problems[kind].count}</summary>
+                  <ul>
+                    {problems[kind].rows.map((row) => (
+                      <li key={`${row.tab}-${row.row}`}>
+                        לשונית {row.tab}, שורה {row.row}: {row.date || 'בלי תאריך'} {row.name || 'בלי שם'}{row.read_as ? ` ← ${row.read_as.split('-').reverse().join('/')}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null);
+              return (
+                <>
+                  <p className="note">הקובץ <b dir="auto">{sheetImport.file.name}</b> נכנס לגיליון של <b>{state.studios?.find((studio) => studio.id === state.user.studio)?.name}</b>. מה שכבר באתר לא משתנה, חוץ מ"הגעות קודמות" של התחייבויות. הגעה של אותה ת"ז באותו תאריך לא נכנסת פעמיים.</p>
+                  <ul className="import-summary">
+                    <li><b>{summary.arrivals.new}</b> הגעות חדשות{months ? ` (${months})` : ''}. {summary.arrivals.already_in_app} כבר קיימות ולא ייכנסו שוב.</li>
+                    <li><b>{summary.commitments.new}</b> התחייבויות חדשות{summary.commitments.new_without_type ? `, מתוכן ${summary.commitments.new_without_type} בלי סוג בקובץ, שיירשמו כדיאטנית` : ''}.</li>
+                    {summary.commitments.prior_changed ? <li><b>{summary.commitments.prior_changed}</b> התחייבויות קיימות יקבלו את "הגעות קודמות" מהקובץ.</li> : null}
+                    {summary.commitments.month_differs ? <li><b>{summary.commitments.month_differs}</b> התחייבויות קיימות רשומות בקובץ עם חודש פתיחה אחר. באתר הן נשארות כמו שהן.</li> : null}
+                    <li><b>{summary.patients.new}</b> מטופלות חדשות{summary.patients.phone_filled ? `, ול-${summary.patients.phone_filled} קיימות יתווסף טלפון` : ''}.</li>
+                  </ul>
+                  {list('swapped_date', 'תאריכים שנכתבו הפוך ותוקנו')}
+                  {list('no_id', 'הגעות בלי ת"ז ובלי שם מוכר, לא ייכנסו')}
+                  {list('bad_date', 'תאריכים לא תקינים, לא ייכנסו')}
+                  {list('future_date', 'תאריכים עתידיים, לא ייכנסו')}
+                  {list('no_commitment_month', 'התחייבויות בלי חודש פתיחה, לא ייכנסו')}
+                  {summary.skipped_tabs.length ? <p className="note">לשוניות שלא נקראו: {summary.skipped_tabs.join(', ')}.</p> : null}
+                </>
+              );
+            })()}
+            <div className="modal-actions">
+              <button type="button" className="primary" disabled={!sheetImport.summary || sheetImport.busy} onClick={applyGoogleSheet}>
+                {sheetImport.busy && sheetImport.summary ? 'שומרת...' : 'שמירה'}
+              </button>
+              <button type="button" className="ghost" disabled={sheetImport.busy && Boolean(sheetImport.summary)} onClick={() => setSheetImport(null)}>ביטול</button>
             </div>
           </div>
         </div>

@@ -22,6 +22,7 @@ import {
   updatePatient,
 } from './sheet.js';
 import { mountMcp } from './mcp.js';
+import { importGoogleWorkbook } from './google-import.js';
 import {
   boardYears,
   buildMonthlyReport,
@@ -45,7 +46,7 @@ import {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 15 * 1024 * 1024 },
 });
 
 function asyncRoute(fn) {
@@ -235,6 +236,13 @@ export function createApp() {
       }
     }
     res.json({ inserted, updated, errors });
+  }));
+
+  // One-time move from the studio's old Google Sheets workbook. Without apply it only reports.
+  app.post('/api/import/google-sheet', requireUser, requireSheet, requireManager, upload.single('file'), asyncRoute((req, res) => {
+    if (!req.file) throw httpError('לא נבחר קובץ');
+    const apply = ['1', 'true'].includes(String(req.body.apply || ''));
+    res.json(importGoogleWorkbook(req.studio, req.file.buffer, { apply, actor: actor(req) }));
   }));
 
   app.post('/api/commitments', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
