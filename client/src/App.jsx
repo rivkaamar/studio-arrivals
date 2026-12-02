@@ -630,7 +630,7 @@ export default function App() {
       return;
     }
     setConfirm({
-      text: 'ליצור מפתח חדש לבוט? המפתח הישן יפסיק לעבוד מיד, וצריך יהיה להכניס לבוט את החדש.',
+      text: 'ליצור מפתח חדש לבוט? הכתובת והמפתח הישנים יפסיקו לעבוד מיד, וצריך יהיה להכניס לבוט את החדשים.',
       action: 'מפתח חדש',
       run,
     });
@@ -1235,30 +1235,37 @@ export default function App() {
         >
           <div className="modal wide" role="dialog" aria-label="חיבור לבוט">
             <h2>חיבור לבוט</h2>
-            <p className="note">בוט עם המפתח יכול לקרוא ולשנות מטופלות, התחייבויות והגעות בכל שלושת הסטודיואים. כל שינוי שלו נרשם ביומן עם הערך הקודם. בבוט מוסיפים מחבר MCP עם הכתובת, ואת המפתח מדביקים בשדה המוסתר שלו, לא בצ'אט.</p>
-            <div className="link-list">
-              <div className="link-row">
-                <span className="link-name">כתובת</span>
-                <input readOnly dir="ltr" value={`${window.location.origin}/mcp`} onFocus={(event) => event.target.select()} />
-                <button type="button" className="primary" onClick={() => copyText(`${window.location.origin}/mcp`, 'bot-url')}>
-                  {copiedLink === 'bot-url' ? 'הועתק' : 'העתקה'}
-                </button>
-              </div>
-              {botKey.key ? (
+            <p className="note">בוט עם הכתובת הסודית יכול לקרוא ולשנות מטופלות, התחייבויות והגעות בכל שלושת הסטודיואים. כל שינוי שלו נרשם ביומן עם הערך הקודם. בבוט מוסיפים מחבר MCP מותאם אישית ומדביקים את הכתובת. מי שיש לה את הכתובת נכנסת, אז נותנים אותה רק לבוט.</p>
+            {botKey.key ? (
+              <div className="link-list">
                 <div className="link-row">
-                  <span className="link-name">מפתח</span>
+                  <span className="link-name">כתובת סודית</span>
+                  <input readOnly dir="ltr" value={`${window.location.origin}/mcp/${botKey.key}`} onFocus={(event) => event.target.select()} />
+                  <button type="button" className="primary" onClick={() => copyText(`${window.location.origin}/mcp/${botKey.key}`, 'bot-url')}>
+                    {copiedLink === 'bot-url' ? 'הועתק' : 'העתקה'}
+                  </button>
+                </div>
+                <div className="link-row">
+                  <span className="link-name">או: כתובת</span>
+                  <input readOnly dir="ltr" value={`${window.location.origin}/mcp`} onFocus={(event) => event.target.select()} />
+                  <button type="button" className="ghost" onClick={() => copyText(`${window.location.origin}/mcp`, 'bot-base')}>
+                    {copiedLink === 'bot-base' ? 'הועתק' : 'העתקה'}
+                  </button>
+                </div>
+                <div className="link-row">
+                  <span className="link-name">ומפתח</span>
                   <input readOnly dir="ltr" value={botKey.key} onFocus={(event) => event.target.select()} />
-                  <button type="button" className="primary" onClick={() => copyText(botKey.key, 'bot-key')}>
+                  <button type="button" className="ghost" onClick={() => copyText(botKey.key, 'bot-key')}>
                     {copiedLink === 'bot-key' ? 'הועתק' : 'העתקה'}
                   </button>
                 </div>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
             <p className="note">
               {botKey.key
-                ? 'המפתח מוצג רק עכשיו. מעתיקים אותו לבוט לפני הסגירה. אם הוא אבד, יוצרים חדש.'
+                ? 'בדרך כלל מספיקה הכתובת הסודית. כתובת ומפתח בנפרד הם לבוט שיש לו שדה מוסתר למפתח (Authorization: Bearer). הם מוצגים רק עכשיו, אז מעתיקים לפני הסגירה. אם אבדו, יוצרים חדשים.'
                 : botKey.active
-                  ? `יש מפתח פעיל מ-${new Date(botKey.created_at).toLocaleDateString('he-IL')}. הוא לא מוצג שוב. אם צריך אותו, יוצרים חדש והישן מפסיק לעבוד.`
+                  ? `יש מפתח פעיל מ-${new Date(botKey.created_at).toLocaleDateString('he-IL')}. הכתובת הסודית לא מוצגת שוב. אם צריך אותה, יוצרים מפתח חדש, והכתובת הישנה מפסיקה לעבוד.`
                   : 'עדיין אין מפתח, והבוט לא יכול להתחבר.'}
             </p>
             <div className="modal-actions">

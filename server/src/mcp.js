@@ -408,9 +408,13 @@ function registerTool(name, { description, inputSchema, annotations }, handler) 
   }, tool(({ studio, limit }) => recentChanges({ studio: studio ? resolveStudio(studio) : null, limit })));
 }
 
+// The key comes in the secret address (/mcp/<key>), for bots whose connector
+// settings take only a URL, or in a header (Authorization: Bearer <key>).
 function requireBotKey(req, res, next) {
   const header = String(req.headers.authorization || '');
-  const key = header.startsWith('Bearer ') ? header.slice(7).trim() : String(req.headers['x-api-key'] || '').trim();
+  const key = req.params.key
+    ? String(req.params.key)
+    : header.startsWith('Bearer ') ? header.slice(7).trim() : String(req.headers['x-api-key'] || '').trim();
   if (!checkBotKey(key)) {
     res.status(401).json({ error: 'מפתח הבוט חסר או לא בתוקף' });
     return;
@@ -480,8 +484,10 @@ async function answer(message) {
   return error ? { jsonrpc: '2.0', id: message.id, error } : { jsonrpc: '2.0', id: message.id, result };
 }
 
+const MCP_PATHS = ['/mcp', '/mcp/:key'];
+
 export function mountMcp(app) {
-  app.post('/mcp', requireBotKey, async (req, res) => {
+  app.post(MCP_PATHS, requireBotKey, async (req, res) => {
     try {
       const batch = Array.isArray(req.body);
       const messages = batch ? req.body : [req.body];
@@ -501,6 +507,6 @@ export function mountMcp(app) {
   const notAllowed = (req, res) => {
     res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method not allowed' } });
   };
-  app.get('/mcp', notAllowed);
-  app.delete('/mcp', notAllowed);
+  app.get(MCP_PATHS, notAllowed);
+  app.delete(MCP_PATHS, notAllowed);
 }

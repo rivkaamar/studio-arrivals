@@ -446,7 +446,16 @@ test('the bot connector needs the manager-made key and edits through the sheet r
   const renewed = await (await fetch(`${base}/api/bot-key`, { method: 'POST', headers: auth(manager) })).json();
   assert.equal((await mcp(made.key, 'tools/list')).status, 401);
   assert.equal((await mcp(renewed.key, 'tools/list')).status, 200);
+  const secret = (key) => fetch(`${base}/mcp/${key}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  assert.equal((await secret(renewed.key)).status, 200);
+  assert.equal((await secret(made.key)).status, 401);
+  assert.equal((await secret('sa_wrong')).status, 401);
   await fetch(`${base}/api/bot-key`, { method: 'DELETE', headers: auth(manager) });
+  assert.equal((await secret(renewed.key)).status, 401);
   assert.equal((await mcp(renewed.key, 'tools/list')).status, 401);
 });
 });
