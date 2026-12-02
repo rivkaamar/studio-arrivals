@@ -4,18 +4,30 @@ import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STUDIOS, all, get, newLinkKey, newToken, run, verifyPassword, withTransaction } from './db.js';
+import { STUDIOS, all, botKeyInfo, get, newBotKey, newLinkKey, newToken, removeBotKey, run, verifyPassword, withTransaction } from './db.js';
 import {
-  addMonths,
-  assignArrivals,
+  absenceQuery,
+  addArrival,
+  addCommitment,
+  addPatient,
+  deleteArrival,
+  deleteCommitment,
+  deletePatient,
+  httpError,
+  loadState,
+  recentChanges,
+  requireCommitmentFields,
+  updateArrival,
+  updateCommitment,
+  updatePatient,
+} from './sheet.js';
+import { mountMcp } from './mcp.js';
+import {
   boardYears,
-  buildMonthList,
   buildMonthlyReport,
   buildOwnerBoard,
-  findAbsentees,
   monthTitle,
   normalizeId,
-  parseDateInput,
   parseMonthInput,
   parseType,
 } from './logic.js';
@@ -36,146 +48,11 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-function httpError(message, status = 400) {
-  const error = new Error(message);
-  error.status = status;
-  return error;
-}
-
 function asyncRoute(fn) {
   return (req, res, next) => {
     Promise.resolve()
       .then(() => fn(req, res, next))
       .catch(next);
-  };
-}
-
-function loadRaw(studio) {
-  return {
-    patients: all('SELECT id_number, name, phone FROM patients WHERE studio_id = ? ORDER BY name', studio),
-    commitments: all(
-      `SELECT commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals
-       FROM commitments WHERE studio_id = ? ORDER BY commitment_number`,
-      studio,
-    ),
-    arrivals: all(
-      'SELECT id, date, patient_id, patient_name, created_at, sheet_row FROM arrivals WHERE studio_id = ? ORDER BY date, id',
-      studio,
-    ),
-  };
-}
-
-function loadState(studio) {
-  const raw = loadRaw(studio);
-  const computed = assignArrivals(raw.patients, raw.commitments, raw.arrivals);
-  const patients = [...raw.patients].sort((a, b) => a.name.localeCompare(b.name, 'he'));
-  const commitments = [...computed.commitments].sort((a, b) =>
-    String(a.commitment_number).localeCompare(String(b.commitment_number), 'en'),
-  );
-  return {
-    patients,
-    commitments,
-    arrivals: computed.arrivals,
-    months: buildMonthList(raw.arrivals.map((arrival) => arrival.date)),
-  };
-}
-
-function resolvePatientLink(studio, body) {
-  const patients = all('SELECT id_number, name, phone FROM patients WHERE studio_id = ?', studio);
-  const requestedId = body.patient_id ? normalizeId(body.patient_id) : '';
-  if (body.patient_id) {
-    const patient = patients.find((item) => item.id_number === requestedId);
-    if (!patient) throw httpError('המטופלת לא נמצאה');
-    return { patient_id: patient.id_number, patient_name: patient.name };
-  }
-  const name = String(body.patient_name || '').trim();
-  if (!name) throw httpError('חסר שם');
-  const matches = patients.filter((item) => item.name.trim() === name);
-  if (matches.length === 1) {
-    return { patient_id: matches[0].id_number, patient_name: matches[0].name };
-  }
-  return { patient_id: null, patient_name: name };
-}
-
-function requireDate(value) {
-  const date = parseDateInput(value);
-  if (!date) throw httpError('תאריך לא תקין. לדוגמה 23/11/2026');
-  return date;
-}
-
-const MAX_SHEET_ROW = 999; // 1000 rows per sheet (0-based)
-
-function isUniqueError(error) {
-  return /UNIQUE constraint failed/i.test(String(error?.message || ''));
-}
-
-function parseSheetRow(value) {
-  if (value == null || value === '') return null;
-  const row = Number(value);
-  if (!Number.isInteger(row) || row < 0 || row > MAX_SHEET_ROW) throw httpError('מספר השורה לא תקין');
-  return row;
-}
-
-function nextSheetRow(studio, month) {
-  const row = get(
-    'SELECT MAX(sheet_row) AS max_row FROM arrivals WHERE studio_id = ? AND substr(date, 1, 7) = ?',
-    studio,
-    month,
-  );
-  return Number(row?.max_row ?? -1) + 1;
-}
-
-function insertArrival(studio, date, link, requestedRow) {
-  const month = date.slice(0, 7);
-  const explicit = requestedRow != null;
-  let sheetRow = explicit ? requestedRow : nextSheetRow(studio, month);
-  if (sheetRow > MAX_SHEET_ROW) throw httpError('אין מקום לשורה נוספת בחודש הזה');
-  const now = new Date().toISOString();
-  const insert = () => run(
-    'INSERT INTO arrivals (studio_id, date, patient_id, patient_name, created_at, sheet_row) VALUES (?, ?, ?, ?, ?, ?)',
-    studio,
-    date,
-    link.patient_id,
-    link.patient_name,
-    now,
-    sheetRow,
-  );
-  try {
-    const result = insert();
-    return { id: Number(result.lastInsertRowid), sheet_row: sheetRow };
-  } catch (error) {
-    if (!isUniqueError(error)) throw error;
-    if (explicit) throw httpError('השורה הזו כבר נשמרה. בחרו שורה ריקה אחרת', 409);
-    sheetRow = nextSheetRow(studio, month);
-    const result = insert();
-    return { id: Number(result.lastInsertRowid), sheet_row: sheetRow };
-  }
-}
-
-function requireCommitmentFields(studio, body) {
-  const commitmentNumber = String(body.commitment_number || '').trim();
-  const patientId = normalizeId(body.patient_id);
-  const type = parseType(body.type) || (['dietitian', 'children', 'senior'].includes(body.type) ? body.type : '');
-  const opened = parseMonthInput(body.commitment_month || body.valid_from);
-  const prior = Number(body.prior_arrivals ?? 0);
-  if (!commitmentNumber) throw httpError('חסר מספר התחייבות');
-  if (!patientId) throw httpError('תעודת זהות לא תקינה');
-  if (!get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', studio, patientId)) {
-    throw httpError('אין מטופלת עם תעודת הזהות הזו');
-  }
-  if (!type) throw httpError('סוג ההתחייבות צריך להיות דיאטנית, ילדים או גיל שלישי');
-  if (!opened) throw httpError('חודש פתיחת ההתחייבות לא תקין. לדוגמה 11/2026');
-  if (!Number.isInteger(prior) || prior < 0 || prior > 10) {
-    throw httpError('הגעות קודמות צריך להיות מספר בין 0 ל-10');
-  }
-  return {
-    commitment_number: commitmentNumber,
-    patient_id: patientId,
-    type,
-    commitment_month: opened,
-    valid_from: opened,
-    valid_until: addMonths(opened, 2),
-    prior_arrivals: prior,
   };
 }
 
@@ -188,6 +65,8 @@ export function createApp() {
   app.get('/api/health', (req, res) => {
     res.json({ ok: true });
   });
+
+  mountMcp(app);
 
   const requireUser = asyncRoute((req, res, next) => {
     const header = req.headers.authorization || '';
@@ -313,53 +192,21 @@ export function createApp() {
     res.json({ user: req.user, studios, ...loadState(req.studio) });
   }));
 
+
+  const actor = (req) => req.user.username;
+
   app.post('/api/patients', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const idNumber = normalizeId(req.body.id_number);
-    const name = String(req.body.name || '').trim();
-    const phone = String(req.body.phone || '').trim();
-    if (!idNumber) throw httpError('תעודת זהות לא תקינה. עד 9 ספרות');
-    if (!name) throw httpError('חסר שם');
-    if (get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, idNumber)) {
-      throw httpError('תעודת הזהות כבר קיימת', 409);
-    }
-    run('INSERT INTO patients (studio_id, id_number, name, phone) VALUES (?, ?, ?, ?)', req.studio, idNumber, name, phone);
+    addPatient(req.studio, req.body, actor(req));
     res.status(201).json({ ok: true });
   }));
 
   app.put('/api/patients/:id', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const currentId = normalizeId(req.params.id);
-    const idNumber = normalizeId(req.body.id_number);
-    const name = String(req.body.name || '').trim();
-    const phone = String(req.body.phone || '').trim();
-    if (!get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, currentId)) {
-      throw httpError('המטופלת לא נמצאה', 404);
-    }
-    if (!idNumber) throw httpError('תעודת זהות לא תקינה. עד 9 ספרות');
-    if (!name) throw httpError('חסר שם');
-    if (idNumber !== currentId && get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, idNumber)) {
-      throw httpError('תעודת הזהות כבר קיימת', 409);
-    }
-    withTransaction(() => {
-      run('UPDATE patients SET id_number = ?, name = ?, phone = ? WHERE studio_id = ? AND id_number = ?', idNumber, name, phone, req.studio, currentId);
-      if (idNumber !== currentId) {
-        run('UPDATE commitments SET patient_id = ? WHERE studio_id = ? AND patient_id = ?', idNumber, req.studio, currentId);
-      }
-      run('UPDATE arrivals SET patient_id = ?, patient_name = ? WHERE studio_id = ? AND patient_id = ?', idNumber, name, req.studio, currentId);
-    });
+    updatePatient(req.studio, req.params.id, req.body, actor(req));
     res.json({ ok: true });
   }));
 
   app.delete('/api/patients/:id', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const idNumber = normalizeId(req.params.id);
-    if (!get('SELECT id_number FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, idNumber)) {
-      throw httpError('המטופלת לא נמצאה', 404);
-    }
-    const commitments = get('SELECT COUNT(*) AS count FROM commitments WHERE studio_id = ? AND patient_id = ?', req.studio, idNumber);
-    const arrivals = get('SELECT COUNT(*) AS count FROM arrivals WHERE studio_id = ? AND patient_id = ?', req.studio, idNumber);
-    if (Number(commitments.count) > 0 || Number(arrivals.count) > 0) {
-      throw httpError('אי אפשר למחוק מטופלת שיש לה התחייבויות או הגעות', 409);
-    }
-    run('DELETE FROM patients WHERE studio_id = ? AND id_number = ?', req.studio, idNumber);
+    deletePatient(req.studio, req.params.id, actor(req));
     res.json({ ok: true });
   }));
 
@@ -391,59 +238,17 @@ export function createApp() {
   }));
 
   app.post('/api/commitments', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const fields = requireCommitmentFields(req.studio, req.body);
-    if (get('SELECT commitment_number FROM commitments WHERE studio_id = ? AND commitment_number = ?', req.studio, fields.commitment_number)) {
-      throw httpError('מספר ההתחייבות כבר קיים', 409);
-    }
-    run(
-      `INSERT INTO commitments
-        (studio_id, commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      req.studio,
-      fields.commitment_number,
-      fields.patient_id,
-      fields.type,
-      fields.commitment_month,
-      fields.valid_from,
-      fields.valid_until,
-      fields.prior_arrivals,
-    );
+    addCommitment(req.studio, req.body, actor(req));
     res.status(201).json({ ok: true });
   }));
 
   app.put('/api/commitments/:number', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const currentNumber = decodeURIComponent(req.params.number);
-    if (!get('SELECT commitment_number FROM commitments WHERE studio_id = ? AND commitment_number = ?', req.studio, currentNumber)) {
-      throw httpError('ההתחייבות לא נמצאה', 404);
-    }
-    const fields = requireCommitmentFields(req.studio, { ...req.body, commitment_number: req.body.commitment_number || currentNumber });
-    if (
-      fields.commitment_number !== currentNumber &&
-      get('SELECT commitment_number FROM commitments WHERE studio_id = ? AND commitment_number = ?', req.studio, fields.commitment_number)
-    ) {
-      throw httpError('מספר ההתחייבות כבר קיים', 409);
-    }
-    run(
-      `UPDATE commitments
-       SET commitment_number = ?, patient_id = ?, type = ?, commitment_month = ?, valid_from = ?, valid_until = ?, prior_arrivals = ?
-       WHERE studio_id = ? AND commitment_number = ?`,
-      fields.commitment_number,
-      fields.patient_id,
-      fields.type,
-      fields.commitment_month,
-      fields.valid_from,
-      fields.valid_until,
-      fields.prior_arrivals,
-      req.studio,
-      currentNumber,
-    );
+    updateCommitment(req.studio, decodeURIComponent(req.params.number), req.body, actor(req));
     res.json({ ok: true });
   }));
 
   app.delete('/api/commitments/:number', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
-    const currentNumber = decodeURIComponent(req.params.number);
-    const result = run('DELETE FROM commitments WHERE studio_id = ? AND commitment_number = ?', req.studio, currentNumber);
-    if (!result.changes) throw httpError('ההתחייבות לא נמצאה', 404);
+    deleteCommitment(req.studio, decodeURIComponent(req.params.number), actor(req));
     res.json({ ok: true });
   }));
 
@@ -510,45 +315,20 @@ export function createApp() {
   }));
 
   app.post('/api/arrivals', requireUser, requireSheet, asyncRoute((req, res) => {
-    const date = requireDate(req.body.date);
-    const link = resolvePatientLink(req.studio, req.body);
-    const created = insertArrival(req.studio, date, link, parseSheetRow(req.body.sheet_row));
-    res.status(201).json(created);
+    const created = addArrival(req.studio, req.body, actor(req));
+    res.status(201).json({ id: created.id, sheet_row: created.sheet_row });
   }));
 
   app.put('/api/arrivals/:id', requireUser, requireSheet, asyncRoute((req, res) => {
-    const id = Number(req.params.id);
-    const existing = get('SELECT id, date, sheet_row FROM arrivals WHERE studio_id = ? AND id = ?', req.studio, id);
-    if (!existing) throw httpError('ההגעה לא נמצאה', 404);
-    const date = requireDate(req.body.date);
-    const link = resolvePatientLink(req.studio, req.body);
-    let sheetRow = existing.sheet_row;
-    if (date.slice(0, 7) !== String(existing.date).slice(0, 7) || sheetRow == null) {
-      sheetRow = nextSheetRow(req.studio, date.slice(0, 7));
-    }
-    const save = () => run(
-      'UPDATE arrivals SET date = ?, patient_id = ?, patient_name = ?, sheet_row = ? WHERE id = ?',
-      date,
-      link.patient_id,
-      link.patient_name,
-      sheetRow,
-      id,
-    );
-    try {
-      save();
-    } catch (error) {
-      if (!isUniqueError(error)) throw error;
-      sheetRow = nextSheetRow(req.studio, date.slice(0, 7));
-      save();
-    }
-    res.json({ ok: true, sheet_row: sheetRow });
+    const saved = updateArrival(req.studio, req.params.id, req.body, actor(req));
+    res.json({ ok: true, sheet_row: saved.sheet_row });
   }));
 
   app.delete('/api/arrivals/:id', requireUser, requireSheet, asyncRoute((req, res) => {
-    const result = run('DELETE FROM arrivals WHERE studio_id = ? AND id = ?', req.studio, Number(req.params.id));
-    if (!result.changes) throw httpError('ההגעה לא נמצאה', 404);
+    deleteArrival(req.studio, req.params.id, actor(req));
     res.json({ ok: true });
   }));
+
 
   app.get('/api/arrivals/export', requireUser, requireSheet, asyncRoute((req, res) => {
     const state = loadState(req.studio);
@@ -590,36 +370,41 @@ export function createApp() {
     res.send(Buffer.from(buffer));
   }));
 
-  function absenceQuery(studio, query) {
-  const month = parseMonthInput(query.month);
-  const from = parseDateInput(query.from);
-  const to = parseDateInput(query.to);
-  if (!month) throw httpError('חודש פתיחת ההתחייבויות לא תקין. לדוגמה 11/2026');
-  if (!from || !to) throw httpError('טווח התאריכים לא תקין. לדוגמה 01/11/2026 עד 15/11/2026');
-  if (from > to) throw httpError('תאריך ההתחלה מאוחר מתאריך הסיום');
-  const raw = loadRaw(studio);
-  return {
-    month,
-    from,
-    to,
-    rows: findAbsentees(raw.patients, raw.commitments, raw.arrivals, month, from, to),
-  };
-}
 
-app.get('/api/absentees', requireUser, requireSheet, asyncRoute((req, res) => {
-  res.json(absenceQuery(req.studio, req.query));
-}));
+  app.get('/api/absentees', requireUser, requireSheet, asyncRoute((req, res) => {
+    res.json(absenceQuery(req.studio, req.query));
+  }));
 
-app.get('/api/absentees/export', requireUser, requireSheet, asyncRoute((req, res) => {
-  const { month, rows } = absenceQuery(req.studio, req.query);
-  const buffer = absenteesBuffer(rows);
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="absentees-${month}.xlsx"; filename*=UTF-8''${encodeURIComponent(`נעדרות-${month}.xlsx`)}`,
-  );
-  res.send(Buffer.from(buffer));
-}));
+  app.get('/api/absentees/export', requireUser, requireSheet, asyncRoute((req, res) => {
+    const { month, rows } = absenceQuery(req.studio, req.query);
+    const buffer = absenteesBuffer(rows);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="absentees-${month}.xlsx"; filename*=UTF-8''${encodeURIComponent(`נעדרות-${month}.xlsx`)}`,
+    );
+    res.send(Buffer.from(buffer));
+  }));
+
+  // The bot connector's key. The key itself is shown only here, once.
+  app.get('/api/bot-key', requireUser, requireManager, asyncRoute((req, res) => {
+    res.json(botKeyInfo());
+  }));
+
+  app.post('/api/bot-key', requireUser, requireManager, asyncRoute((req, res) => {
+    const key = newBotKey();
+    res.json({ ...botKeyInfo(), key });
+  }));
+
+  app.delete('/api/bot-key', requireUser, requireManager, asyncRoute((req, res) => {
+    removeBotKey();
+    res.json(botKeyInfo());
+  }));
+
+  app.get('/api/changes', requireUser, requireSheet, requireManager, asyncRoute((req, res) => {
+    res.json(recentChanges({ studio: req.studio, limit: req.query.limit }));
+  }));
+
 
   function requireStudio(id) {
     const studio = get('SELECT id, name FROM studios WHERE id = ?', id);

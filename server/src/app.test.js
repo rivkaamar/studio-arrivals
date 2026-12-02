@@ -364,4 +364,89 @@ test('a studio link opens that studio sheet, and a new link cuts off the old one
   const others = await (await fetch(`${base}/api/links`, { headers: auth(manager) })).json();
   assert.equal(others.links.find((link) => link.studio === 'inshape').key, listed.links.find((link) => link.studio === 'inshape').key);
 });
+test('the bot connector needs the manager-made key and edits through the sheet rules', async () => {
+  const manager = await login('manager');
+  const secretary = await login('inshape');
+  assert.equal((await fetch(`${base}/api/bot-key`, { method: 'POST', headers: auth(secretary) })).status, 403);
+  assert.deepEqual(await (await fetch(`${base}/api/bot-key`, { headers: auth(manager) })).json(), { active: false, created_at: null });
+
+  let rpcId = 0;
+  const mcp = (key, method, params = {}) => fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...(key ? { Authorization: `Bearer ${key}` } : {}),
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
+  });
+  assert.equal((await mcp('', 'tools/list')).status, 401);
+  assert.equal((await mcp('sa_wrong', 'tools/list')).status, 401);
+
+  const made = await (await fetch(`${base}/api/bot-key`, { method: 'POST', headers: auth(manager) })).json();
+  assert.match(made.key, /^sa_/);
+  assert.equal(made.active, true);
+  const info = await (await fetch(`${base}/api/bot-key`, { headers: auth(manager) })).json();
+  assert.equal(info.key, undefined);
+
+  const init = await mcp(made.key, 'initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'test', version: '1' },
+  });
+  assert.equal(init.status, 200);
+  assert.ok((await init.json()).result.instructions.includes('inshape'));
+
+  const listed = await (await mcp(made.key, 'tools/list')).json();
+  const names = listed.result.tools.map((item) => item.name);
+  for (const name of ['find_patients', 'update_commitment', 'add_arrival', 'recent_changes']) assert.ok(names.includes(name), name);
+
+  const call = async (name, args) => {
+    const body = await (await mcp(made.key, 'tools/call', { name, arguments: args })).json();
+    const { content, isError } = body.result;
+    return isError ? { error: content[0].text } : JSON.parse(content[0].text);
+  };
+
+  const found = await call('find_patients', { studio: 'אינשייפ', query: 'רונית' });
+  assert.equal(found.total, 1);
+  assert.ok(found.patients[0].commitments.some((item) => item.commitment_number === 'C-1002'));
+
+  assert.deepEqual(await call('add_patient', { studio: 'mix', id_number: '111222333', name: 'בוטית בדיקה', phone: '050-0000000' }),
+    { id_number: '111222333', name: 'בוטית בדיקה', phone: '050-0000000' });
+  const added = await call('add_commitment', { studio: 'mix', commitment_number: 'B-1', patient_id: '111222333', type: 'דיאטנית', commitment_month: '11/2026' });
+  assert.equal(added.valid_until, '2027-01');
+  const changed = await call('update_commitment', { studio: 'mix', commitment_number: 'B-1', prior_arrivals: 9 });
+  assert.equal(changed.type, 'dietitian');
+  assert.equal(changed.prior_arrivals, 9);
+  const arrival = await call('add_arrival', { studio: 'mix', date: '20/11/2026', patient_id: '111222333' });
+  assert.equal(arrival.commitment_number, 'B-1');
+  assert.equal(arrival.visit_number, 10);
+  const moved = await call('update_arrival', { studio: 'mix', id: arrival.id, date: '21/11/2026' });
+  assert.equal(moved.date, '2026-11-21');
+
+  const bad = await call('update_commitment', { studio: 'mix', commitment_number: 'B-1', type: 'משהו' });
+  assert.match(bad.error, /סוג ההתחייבות/);
+  assert.match((await call('find_patients', { studio: 'nowhere', query: 'x' })).error, /אין סטודיו/);
+
+  const changes = await call('recent_changes', { studio: 'mix', limit: 3 });
+  assert.equal(changes[0].action, 'update_arrival');
+  assert.equal(changes[0].actor, 'bot');
+  assert.equal(changes[0].before.date, '2026-11-20');
+  assert.equal(changes[2].action, 'update_commitment');
+  assert.equal(changes[2].before.prior_arrivals, 0);
+
+  // The web sheet sees the bot's changes, and the manager can read the log.
+  const web = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'mix' }) })).json();
+  assert.equal(web.commitments.find((item) => item.commitment_number === 'B-1').used, 10);
+  const log = await (await fetch(`${base}/api/changes`, { headers: auth(manager, { 'X-Studio': 'mix' }) })).json();
+  assert.equal(log[0].action, 'update_arrival');
+
+  assert.deepEqual((await call('delete_arrival', { studio: 'mix', id: arrival.id })).deleted.id, arrival.id);
+
+  const renewed = await (await fetch(`${base}/api/bot-key`, { method: 'POST', headers: auth(manager) })).json();
+  assert.equal((await mcp(made.key, 'tools/list')).status, 401);
+  assert.equal((await mcp(renewed.key, 'tools/list')).status, 200);
+  await fetch(`${base}/api/bot-key`, { method: 'DELETE', headers: auth(manager) });
+  assert.equal((await mcp(renewed.key, 'tools/list')).status, 401);
+});
 });

@@ -398,6 +398,7 @@ export default function App() {
   const [linkError, setLinkError] = useState('');
   const [links, setLinks] = useState(null);
   const [copiedLink, setCopiedLink] = useState('');
+  const [botKey, setBotKey] = useState(null);
   const toastTimer = useRef(null);
   const patientFile = useRef(null);
   const commitmentFile = useRef(null);
@@ -602,6 +603,62 @@ export default function App() {
         }
       },
     });
+  }
+
+  async function openBotKey() {
+    setMenuOpen(false);
+    setCopiedLink('');
+    try {
+      setBotKey(await api.get('/api/bot-key'));
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  }
+
+  function askNewBotKey() {
+    const run = async () => {
+      setConfirm(null);
+      try {
+        setBotKey(await api.post('/api/bot-key'));
+        setCopiedLink('');
+      } catch (error) {
+        showToast(error.message, 'error');
+      }
+    };
+    if (!botKey?.active) {
+      run();
+      return;
+    }
+    setConfirm({
+      text: 'ליצור מפתח חדש לבוט? המפתח הישן יפסיק לעבוד מיד, וצריך יהיה להכניס לבוט את החדש.',
+      action: 'מפתח חדש',
+      run,
+    });
+  }
+
+  function askRemoveBotKey() {
+    setConfirm({
+      text: 'לבטל את מפתח הבוט? הבוט לא יוכל לקרוא או לשנות את הגיליונות עד שייווצר מפתח חדש.',
+      action: 'ביטול המפתח',
+      run: async () => {
+        setConfirm(null);
+        try {
+          setBotKey(await api.del('/api/bot-key'));
+          showToast('מפתח הבוט בוטל');
+        } catch (error) {
+          showToast(error.message, 'error');
+        }
+      },
+    });
+  }
+
+  async function copyText(text, which) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedLink(which);
+    } catch {
+      showToast('לא הצלחתי להעתיק. אפשר לסמן ולהעתיק ידנית.', 'error');
+    }
   }
 
   async function commitCell(row, column, value) {
@@ -921,6 +978,7 @@ export default function App() {
                   <button type="button" onClick={() => { setMenuOpen(false); downloadTemplate('patients', 'תבנית-מטופלות.xlsx'); }}>הורדת תבנית מטופלות</button>
                   <button type="button" onClick={() => { setMenuOpen(false); downloadTemplate('commitments', 'תבנית-התחייבויות.xlsx'); }}>הורדת תבנית התחייבויות</button>
                   <button type="button" onClick={openLinks}>קישורים לסטודיואים...</button>
+                  <button type="button" onClick={openBotKey}>חיבור לבוט...</button>
                   <div className="menu-gap" />
                 </>
               ) : null}
@@ -1164,6 +1222,49 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button type="button" className="ghost" onClick={() => setLinks(null)}>סגירה</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {botKey ? (
+        <div
+          className="modal-back"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setBotKey(null);
+          }}
+        >
+          <div className="modal wide" role="dialog" aria-label="חיבור לבוט">
+            <h2>חיבור לבוט</h2>
+            <p className="note">בוט עם המפתח יכול לקרוא ולשנות מטופלות, התחייבויות והגעות בכל שלושת הסטודיואים. כל שינוי שלו נרשם ביומן עם הערך הקודם. בבוט מוסיפים מחבר MCP עם הכתובת, ואת המפתח מדביקים בשדה המוסתר שלו, לא בצ'אט.</p>
+            <div className="link-list">
+              <div className="link-row">
+                <span className="link-name">כתובת</span>
+                <input readOnly dir="ltr" value={`${window.location.origin}/mcp`} onFocus={(event) => event.target.select()} />
+                <button type="button" className="primary" onClick={() => copyText(`${window.location.origin}/mcp`, 'bot-url')}>
+                  {copiedLink === 'bot-url' ? 'הועתק' : 'העתקה'}
+                </button>
+              </div>
+              {botKey.key ? (
+                <div className="link-row">
+                  <span className="link-name">מפתח</span>
+                  <input readOnly dir="ltr" value={botKey.key} onFocus={(event) => event.target.select()} />
+                  <button type="button" className="primary" onClick={() => copyText(botKey.key, 'bot-key')}>
+                    {copiedLink === 'bot-key' ? 'הועתק' : 'העתקה'}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <p className="note">
+              {botKey.key
+                ? 'המפתח מוצג רק עכשיו. מעתיקים אותו לבוט לפני הסגירה. אם הוא אבד, יוצרים חדש.'
+                : botKey.active
+                  ? `יש מפתח פעיל מ-${new Date(botKey.created_at).toLocaleDateString('he-IL')}. הוא לא מוצג שוב. אם צריך אותו, יוצרים חדש והישן מפסיק לעבוד.`
+                  : 'עדיין אין מפתח, והבוט לא יכול להתחבר.'}
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="primary" onClick={askNewBotKey}>{botKey.active ? 'מפתח חדש' : 'יצירת מפתח'}</button>
+              {botKey.active ? <button type="button" className="ghost" onClick={askRemoveBotKey}>ביטול המפתח</button> : null}
+              <button type="button" className="ghost" onClick={() => setBotKey(null)}>סגירה</button>
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,22 @@ db.exec(`
     type TEXT NOT NULL DEFAULT '',
     commitment_month TEXT NOT NULL,
     PRIMARY KEY (studio_id, commitment_number)
+  );
+
+  CREATE TABLE IF NOT EXISTS change_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    studio_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    before TEXT,
+    after TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS leumit_lines (
@@ -353,4 +369,37 @@ export function run(sql, ...params) {
 
 export function newToken() {
   return randomBytes(24).toString('hex');
+}
+
+// The bot connector's key. Only its hash is kept, so the key is shown once,
+// when the manager makes it. A new key stops the old one.
+function hashKey(key) {
+  return createHash('sha256').update(String(key)).digest();
+}
+
+export function newBotKey() {
+  const key = `sa_${randomBytes(24).toString('base64url')}`;
+  db.prepare(
+    "INSERT INTO settings (name, value) VALUES ('bot_key', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+  ).run(hashKey(key).toString('hex'));
+  db.prepare(
+    "INSERT INTO settings (name, value) VALUES ('bot_key_created', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+  ).run(new Date().toISOString());
+  return key;
+}
+
+export function removeBotKey() {
+  db.prepare("DELETE FROM settings WHERE name IN ('bot_key', 'bot_key_created')").run();
+}
+
+export function botKeyInfo() {
+  const row = db.prepare("SELECT value FROM settings WHERE name = 'bot_key_created'").get();
+  return { active: Boolean(row), created_at: row ? row.value : null };
+}
+
+export function checkBotKey(key) {
+  if (!key) return false;
+  const row = db.prepare("SELECT value FROM settings WHERE name = 'bot_key'").get();
+  if (!row) return false;
+  return timingSafeEqual(hashKey(key), Buffer.from(row.value, 'hex'));
 }
