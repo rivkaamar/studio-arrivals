@@ -1,8 +1,10 @@
 // One-time move from a studio's old Google Sheets workbook (downloaded as .xlsx).
 // The workbook has: a "מאגר" tab (patients), a "התחייבויות" tab (commitments with
-// prior arrivals) and a tab per month of arrivals. Nothing already in the app is
-// changed except commitments' prior arrivals. Arrivals already in the app
-// (same ID, same date) are skipped, so the file can be uploaded again safely.
+// prior arrivals) and a tab per month of arrivals.
+// The file replaces the studio's arrivals from its first date to its last date;
+// arrivals before or after that range stay. Every row comes in, including a
+// patient who came twice on the same day, so uploading again gives the same sheet.
+// Patients and commitments already in the app stay, except commitments' prior arrivals.
 import * as XLSX from 'xlsx';
 import { all, get, run, withTransaction } from './db.js';
 import { addMonths, normalizeId, pad2 } from './logic.js';
@@ -222,9 +224,6 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
     all('SELECT commitment_number, patient_id, type, commitment_month, prior_arrivals FROM commitments WHERE studio_id = ?', studio)
       .map((row) => [row.commitment_number, row]),
   );
-  const existingArrivals = new Set(
-    all('SELECT date, patient_id FROM arrivals WHERE studio_id = ? AND patient_id IS NOT NULL', studio).map((row) => `${row.date}|${row.patient_id}`),
-  );
 
   const newPatients = data.patients.filter((patient) => !existingPatients.has(patient.id_number));
   const phoneFills = data.patients.filter((patient) => {
@@ -251,18 +250,18 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
     }
   }
 
-  const seen = new Set(existingArrivals);
-  const newArrivals = [];
-  let duplicates = 0;
-  for (const item of [...data.arrivals].sort((a, b) => a.date.localeCompare(b.date))) {
-    const key = `${item.date}|${item.id}`;
-    if (seen.has(key)) {
-      duplicates += 1;
-      continue;
-    }
-    seen.add(key);
-    newArrivals.push(item);
-  }
+  const newArrivals = [...data.arrivals].sort((a, b) => a.date.localeCompare(b.date));
+  const from = newArrivals[0]?.date || '';
+  const to = newArrivals.at(-1)?.date || '';
+  const replaced = from
+    ? all('SELECT id, date, patient_id, patient_name, sheet_row FROM arrivals WHERE studio_id = ? AND date >= ? AND date <= ?', studio, from, to)
+    : [];
+  const kept = from
+    ? Number(get('SELECT COUNT(*) AS count FROM arrivals WHERE studio_id = ? AND (date < ? OR date > ?)', studio, from, to).count)
+    : 0;
+  const perDay = new Map();
+  for (const item of newArrivals) perDay.set(`${item.date}|${item.id}`, (perDay.get(`${item.date}|${item.id}`) || 0) + 1);
+  const twiceSameDay = [...perDay.values()].filter((count) => count > 1).length;
 
   const byMonth = {};
   for (const item of newArrivals) byMonth[item.date.slice(0, 7)] = (byMonth[item.date.slice(0, 7)] || 0) + 1;
@@ -279,7 +278,16 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
       month_differs: monthDifferences.length,
       month_differences: monthDifferences.slice(0, LIST_LIMIT),
     },
-    arrivals: { in_file: data.arrivals.length, new: newArrivals.length, already_in_app: duplicates, new_by_month: byMonth },
+    arrivals: {
+      in_file: data.arrivals.length,
+      new: newArrivals.length,
+      from,
+      to,
+      replaced: replaced.length,
+      kept_outside: kept,
+      twice_same_day: twiceSameDay,
+      new_by_month: byMonth,
+    },
     problems: Object.fromEntries(Object.entries(data.problems).map(([kind, list]) => [kind, { count: list.length, rows: list.slice(0, LIST_LIMIT) }])),
     applied: false,
   };
@@ -310,16 +318,9 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
     for (const change of priorChanges) {
       run('UPDATE commitments SET prior_arrivals = ? WHERE studio_id = ? AND commitment_number = ?', change.to, studio, change.commitment_number);
     }
-    const nextRow = new Map();
+    if (from) run('DELETE FROM arrivals WHERE studio_id = ? AND date >= ? AND date <= ?', studio, from, to);
     const insertedIds = [];
     for (const item of newArrivals) {
-      const month = item.date.slice(0, 7);
-      if (!nextRow.has(month)) {
-        const row = get('SELECT MAX(sheet_row) AS max_row FROM arrivals WHERE studio_id = ? AND substr(date, 1, 7) = ?', studio, month);
-        nextRow.set(month, Number(row?.max_row ?? -1) + 1);
-      }
-      const sheetRow = nextRow.get(month);
-      nextRow.set(month, sheetRow + 1);
       const patient = existingPatients.get(item.id) || data.patients.find((entry) => entry.id_number === item.id);
       const result = run(
         'INSERT INTO arrivals (studio_id, date, patient_id, patient_name, created_at, sheet_row) VALUES (?, ?, ?, ?, ?, ?)',
@@ -328,9 +329,16 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
         item.id,
         patient?.name || item.name,
         new Date().toISOString(),
-        sheetRow,
+        null,
       );
       insertedIds.push(Number(result.lastInsertRowid));
+    }
+    // Number the rows of every month the file touched by date, as in the old sheet.
+    const months = new Set(newArrivals.map((item) => item.date.slice(0, 7)));
+    for (const month of months) {
+      const ids = all('SELECT id FROM arrivals WHERE studio_id = ? AND substr(date, 1, 7) = ? ORDER BY date, id', studio, month);
+      run('UPDATE arrivals SET sheet_row = NULL WHERE studio_id = ? AND substr(date, 1, 7) = ?', studio, month);
+      ids.forEach((row, index) => run('UPDATE arrivals SET sheet_row = ? WHERE id = ?', index, row.id));
     }
     run(
       'INSERT INTO change_log (at, actor, studio_id, action, target, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -338,8 +346,11 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
       actor,
       studio,
       'import_google_sheet',
-      `${newArrivals.length} הגעות`,
-      JSON.stringify({ prior_arrivals: priorChanges.map(({ commitment_number, from }) => ({ commitment_number, prior_arrivals: from })) }),
+      `${newArrivals.length} הגעות, ${from} עד ${to}`,
+      JSON.stringify({
+        arrivals: replaced,
+        prior_arrivals: priorChanges.map((change) => ({ commitment_number: change.commitment_number, prior_arrivals: change.from })),
+      }),
       JSON.stringify({
         patients: newPatients.map((patient) => patient.id_number),
         commitments: newCommitments.map((commitment) => commitment.commitment_number),

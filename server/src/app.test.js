@@ -458,13 +458,21 @@ test('the bot connector needs the manager-made key and edits through the sheet r
   assert.equal((await secret(renewed.key)).status, 401);
   assert.equal((await mcp(renewed.key, 'tools/list')).status, 401);
 });
-test('the one-time Google Sheets move previews, then adds only what is missing', async () => {
+test('the one-time Google Sheets move previews, then replaces the arrivals in the file\'s dates', async () => {
   const manager = await login('manager');
+  const post = (body) => fetch(`${base}/api/arrivals`, {
+    method: 'POST',
+    headers: auth(manager, { 'X-Studio': 'beitar', 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  assert.equal((await post({ date: '05/11/2026', patient_name: 'הוקלדה באתר' })).status, 201);
+  assert.equal((await post({ date: '20/11/2026', patient_name: 'אחרי הקובץ' })).status, 201);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
     ['תאריך הגעה', 'שם', 'ת.ז', 'מספר התחייבות'],
     ['02/11/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
     ['11/09/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
+    ['16/11/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
     ['16/11/2026', 'גוגלית ראשונה', '700000001', 'G-1'],
     ['10/11/2026', 'לא ידועה', '', ''],
     ['31/02/2026', 'גוגלית שנייה', '700000002', ''],
@@ -489,29 +497,43 @@ test('the one-time Google Sheets move previews, then adds only what is missing',
 
   const preview = await send(false);
   assert.equal(preview.applied, false);
-  assert.equal(preview.arrivals.new, 3);
-  assert.deepEqual(preview.arrivals.new_by_month, { '2026-11': 3 });
+  assert.equal(preview.arrivals.new, 4);
+  assert.deepEqual(preview.arrivals.new_by_month, { '2026-11': 4 });
+  assert.equal(preview.arrivals.from, '2026-11-02');
+  assert.equal(preview.arrivals.to, '2026-11-16');
+  assert.equal(preview.arrivals.replaced, 1);
+  assert.equal(preview.arrivals.kept_outside, 1);
+  assert.equal(preview.arrivals.twice_same_day, 1);
   assert.equal(preview.problems.swapped_date.count, 1);
   assert.equal(preview.problems.no_id.count, 1);
   assert.equal(preview.problems.bad_date.count, 1);
   assert.equal(preview.commitments.new, 1);
   assert.equal(preview.patients.new, 2);
   let state = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
-  assert.equal(state.arrivals.length, 0);
+  assert.equal(state.arrivals.length, 2);
 
   const applied = await send(true);
   assert.equal(applied.applied, true);
   state = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
   const commitment = state.commitments.find((item) => item.commitment_number === 'G-1');
   assert.equal(commitment.commitment_month, '2026-10');
-  assert.equal(commitment.used, 7);
-  assert.deepEqual(state.arrivals.map((item) => item.visit_number), [5, 6, 7]);
+  assert.equal(commitment.used, 8);
+  const ordered = [...state.arrivals].sort((a, b) => a.sheet_row - b.sheet_row);
+  assert.deepEqual(ordered.map((item) => [item.date, item.name, item.visit_number]), [
+    ['2026-11-02', 'גוגלית ראשונה', 5],
+    ['2026-11-09', 'גוגלית ראשונה', 6],
+    ['2026-11-16', 'גוגלית ראשונה', 7],
+    ['2026-11-16', 'גוגלית ראשונה', 8],
+    ['2026-11-20', 'אחרי הקובץ', null],
+  ]);
 
   const again = await send(true);
-  assert.equal(again.arrivals.new, 0);
-  assert.equal(again.arrivals.already_in_app, 3);
+  assert.equal(again.arrivals.replaced, 4);
+  state = await (await fetch(`${base}/api/state`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
+  assert.equal(state.arrivals.length, 5);
   const log = await (await fetch(`${base}/api/changes`, { headers: auth(manager, { 'X-Studio': 'beitar' }) })).json();
-  assert.equal(log[1].action, 'import_google_sheet');
-  assert.equal(log[1].after.arrival_ids.length, 3);
+  assert.equal(log[0].action, 'import_google_sheet');
+  assert.equal(log[0].after.arrival_ids.length, 4);
+  assert.equal(log[0].before.arrivals.length, 4);
 });
 });

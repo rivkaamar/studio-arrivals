@@ -815,6 +815,10 @@ export default function App() {
     });
   }
 
+  function showDate(date) {
+    return date ? date.split('-').reverse().join('/') : '';
+  }
+
   async function previewGoogleSheet(file) {
     const body = new FormData();
     body.append('file', file);
@@ -836,7 +840,7 @@ export default function App() {
       const summary = await api.post('/api/import/google-sheet', body);
       setSheetImport(null);
       await reload();
-      showToast(`הועברו ${summary.arrivals.new} הגעות, ${summary.commitments.new} התחייבויות ו-${summary.patients.new} מטופלות`);
+      showToast(`נכנסו ${summary.arrivals.new} הגעות במקום ${summary.arrivals.replaced}, ${summary.commitments.new} התחייבויות ו-${summary.patients.new} מטופלות חדשות`);
     } catch (error) {
       setSheetImport((current) => ({ ...current, busy: false }));
       showToast(error.message, 'error');
@@ -1290,9 +1294,10 @@ export default function App() {
               ) : null);
               return (
                 <>
-                  <p className="note">הקובץ <b dir="auto">{sheetImport.file.name}</b> נכנס לגיליון של <b>{state.studios?.find((studio) => studio.id === state.user.studio)?.name}</b>. מה שכבר באתר לא משתנה, חוץ מ"הגעות קודמות" של התחייבויות. הגעה של אותה ת"ז באותו תאריך לא נכנסת פעמיים.</p>
+                  <p className="note">הקובץ <b dir="auto">{sheetImport.file.name}</b> מחליף את ההגעות של <b>{state.studios?.find((studio) => studio.id === state.user.studio)?.name}</b> מ-{showDate(summary.arrivals.from)} עד {showDate(summary.arrivals.to)}. הגעות לפני ואחרי הטווח הזה נשארות. מטופלות והתחייבויות שכבר באתר נשארות, חוץ מ"הגעות קודמות" של התחייבויות.</p>
                   <ul className="import-summary">
-                    <li><b>{summary.arrivals.new}</b> הגעות חדשות{months ? ` (${months})` : ''}. {summary.arrivals.already_in_app} כבר קיימות ולא ייכנסו שוב.</li>
+                    <li><b>{summary.arrivals.new}</b> הגעות מהקובץ{months ? ` (${months})` : ''}{summary.arrivals.twice_same_day ? `. ${summary.arrivals.twice_same_day} פעמים מטופלת רשומה פעמיים באותו יום, ושתי ההגעות נכנסות` : ''}.</li>
+                    <li><b>{summary.arrivals.replaced}</b> הגעות שכבר באתר בטווח הזה יימחקו ויוחלפו בקובץ. {summary.arrivals.kept_outside} הגעות מחוץ לטווח נשארות.</li>
                     <li><b>{summary.commitments.new}</b> התחייבויות חדשות{summary.commitments.new_without_type ? `, מתוכן ${summary.commitments.new_without_type} בלי סוג בקובץ, שיירשמו כדיאטנית` : ''}.</li>
                     {summary.commitments.prior_changed ? <li><b>{summary.commitments.prior_changed}</b> התחייבויות קיימות יקבלו את "הגעות קודמות" מהקובץ.</li> : null}
                     {summary.commitments.month_differs ? <li><b>{summary.commitments.month_differs}</b> התחייבויות קיימות רשומות בקובץ עם חודש פתיחה אחר. באתר הן נשארות כמו שהן.</li> : null}
