@@ -14,6 +14,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/test-setup.js',
     include: ['src/**/*.test.{js,jsx}'],
+    // The sheet renders 1,000 empty rows; in jsdom with coverage on a CI runner that takes a few seconds.
+    testTimeout: 30_000,
     coverage: {
       include: ['src/**/*.{js,jsx}'],
       exclude: ['src/**/*.test.{js,jsx}', 'src/main.jsx', 'src/test-setup.js'],
