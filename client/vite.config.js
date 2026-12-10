@@ -10,4 +10,13 @@ export default defineConfig({
       '/mcp': 'http://127.0.0.1:3001',
     },
   },
+  test: {
+    environment: 'jsdom',
+    setupFiles: './src/test-setup.js',
+    include: ['src/**/*.test.{js,jsx}'],
+    coverage: {
+      include: ['src/**/*.{js,jsx}'],
+      exclude: ['src/**/*.test.{js,jsx}', 'src/main.jsx', 'src/test-setup.js'],
+    },
+  },
 });
