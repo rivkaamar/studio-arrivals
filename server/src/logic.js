@@ -73,9 +73,20 @@ export function openedMonth(commitment) {
   return commitment.commitment_month || commitment.valid_from || '';
 }
 
+// How many months a commitment is valid, counting its opening month.
+const COMMITMENT_MONTHS = { mix: 2 };
+const DEFAULT_COMMITMENT_MONTHS = 3;
+
+export function commitmentMonths(studio) {
+  return COMMITMENT_MONTHS[studio] || DEFAULT_COMMITMENT_MONTHS;
+}
+
+export function validUntil(studio, start) {
+  return start ? addMonths(start, commitmentMonths(studio) - 1) : '';
+}
+
 export function commitmentEnd(commitment) {
-  const start = openedMonth(commitment);
-  return start ? addMonths(start, 2) : '';
+  return validUntil(commitment.studio_id, openedMonth(commitment));
 }
 
 export function normalizeId(value) {
@@ -159,7 +170,7 @@ function latestCovering(commitments, month) {
 }
 
 /**
- * A commitment is valid for three months starting at its opening month.
+ * A commitment is valid for three months starting at its opening month (two at Studio Mix).
  * An arrival uses the latest such commitment for that id, even past 10 visits.
  * Earlier dates consume a slot first. prior_arrivals counts toward the 10.
  */

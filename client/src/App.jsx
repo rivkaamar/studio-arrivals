@@ -7,7 +7,6 @@ import Spreadsheet from './components/Spreadsheet';
 import { CaretIcon, DownloadIcon, LogoutIcon, UserOffIcon } from './components/Icons';
 import {
   TYPE_OPTIONS,
-  addMonths,
   currentMonth,
   formatIsoDate,
   formatMonth,
@@ -244,8 +243,8 @@ function buildColumns(view, patients) {
         title: 'תקפה עד',
         width: 110,
         align: 'center',
-        getValue: (row) => formatMonth(row.commitment_month ? addMonths(row.commitment_month, 2) : ''),
-        getEditValue: (row) => formatMonth(row.commitment_month ? addMonths(row.commitment_month, 2) : ''),
+        getValue: (row) => formatMonth(row.valid_until || ''),
+        getEditValue: (row) => formatMonth(row.valid_until || ''),
         parse: (text) => text,
       },
       {

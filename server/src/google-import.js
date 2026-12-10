@@ -7,7 +7,7 @@
 // Patients and commitments already in the app stay, except commitments' prior arrivals.
 import * as XLSX from 'xlsx';
 import { all, get, run, withTransaction } from './db.js';
-import { addMonths, normalizeId, pad2 } from './logic.js';
+import { normalizeId, pad2, validUntil } from './logic.js';
 import { httpError } from './sheet.js';
 
 const HEBREW_MONTHS = {
@@ -311,7 +311,7 @@ export function importGoogleWorkbook(studio, buffer, { apply = false, actor = ''
         commitment.type,
         commitment.commitment_month,
         commitment.commitment_month,
-        addMonths(commitment.commitment_month, 2),
+        validUntil(studio, commitment.commitment_month),
         commitment.prior_arrivals,
       );
     }

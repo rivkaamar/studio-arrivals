@@ -3,7 +3,6 @@
 // these functions, so the checks and the change log are the same for both.
 import { all, get, run, withTransaction } from './db.js';
 import {
-  addMonths,
   assignArrivals,
   buildMonthList,
   findAbsentees,
@@ -11,6 +10,7 @@ import {
   parseDateInput,
   parseMonthInput,
   parseType,
+  validUntil,
 } from './logic.js';
 
 export function httpError(message, status = 400) {
@@ -23,7 +23,7 @@ export function loadRaw(studio) {
   return {
     patients: all('SELECT id_number, name, phone FROM patients WHERE studio_id = ? ORDER BY name', studio),
     commitments: all(
-      `SELECT commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals
+      `SELECT studio_id, commitment_number, patient_id, type, commitment_month, valid_from, valid_until, prior_arrivals
        FROM commitments WHERE studio_id = ? ORDER BY commitment_number`,
       studio,
     ),
@@ -167,7 +167,7 @@ export function requireCommitmentFields(studio, body) {
     type,
     commitment_month: opened,
     valid_from: opened,
-    valid_until: addMonths(opened, 2),
+    valid_until: validUntil(studio, opened),
     prior_arrivals: prior,
   };
 }

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STUDIOS, get, run, withTransaction } from './db.js';
 import { readTable } from './excel.js';
-import { addMonths, normalizeId, parseType } from './logic.js';
+import { normalizeId, parseType, validUntil } from './logic.js';
 
 const [studioId, file] = process.argv.slice(2);
 const studio = STUDIOS.find((item) => item.id === studioId);
@@ -55,7 +55,7 @@ const counts = withTransaction(() => {
     }
   }
   for (const row of valid) {
-    const until = addMonths(row.month, 2);
+    const until = validUntil(studio.id, row.month);
     if (get('SELECT 1 FROM commitments WHERE studio_id = ? AND commitment_number = ?', studio.id, row.commitmentNumber)) {
       run(
         `UPDATE commitments SET patient_id = ?, type = ?, commitment_month = ?, valid_from = ?, valid_until = ?

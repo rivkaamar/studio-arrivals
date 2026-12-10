@@ -9,6 +9,7 @@ import {
   parseDateInput,
   parseMonthInput,
   parseType,
+  validUntil,
 } from './logic.js';
 
 const patients = [
@@ -207,4 +208,19 @@ test('owner board counts Leumit dates and eligibility after five openings in a y
   );
   assert.equal(matched.groups.find((group) => group.month === '2026-01').opened[0].reported, 2);
   assert.equal(matched.summary.reportOnly, 0);
+});
+
+test('a Studio Mix commitment is valid for two months, other studios for three', () => {
+  assert.equal(validUntil('mix', '2026-11'), '2026-12');
+  assert.equal(validUntil('inshape', '2026-11'), '2027-01');
+  assert.equal(validUntil('beitar', '2026-12'), '2027-02');
+  const mixCommitments = [{ studio_id: 'mix', commitment_number: 'M-1', patient_id: '012345678', type: 'dietitian', commitment_month: '2026-11', prior_arrivals: 0 }];
+  const mixArrivals = [
+    { id: 1, date: '2026-12-20', patient_id: '012345678', patient_name: '' },
+    { id: 2, date: '2027-01-05', patient_id: '012345678', patient_name: '' },
+  ];
+  const result = assignArrivals(patients, mixCommitments, mixArrivals);
+  assert.equal(result.commitments[0].valid_until, '2026-12');
+  assert.equal(result.arrivals[0].commitment_number, 'M-1');
+  assert.equal(result.arrivals[1].status, 'no_commitment');
 });

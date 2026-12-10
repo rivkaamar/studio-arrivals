@@ -443,7 +443,7 @@ test('the bot connector needs the manager-made key and edits through the sheet r
   assert.deepEqual(await call('add_patient', { studio: 'mix', id_number: '111222333', name: 'בוטית בדיקה', phone: '050-0000000' }),
     { id_number: '111222333', name: 'בוטית בדיקה', phone: '050-0000000' });
   const added = await call('add_commitment', { studio: 'mix', commitment_number: 'B-1', patient_id: '111222333', type: 'דיאטנית', commitment_month: '11/2026' });
-  assert.equal(added.valid_until, '2027-01');
+  assert.equal(added.valid_until, '2026-12');
   const changed = await call('update_commitment', { studio: 'mix', commitment_number: 'B-1', prior_arrivals: 9 });
   assert.equal(changed.type, 'dietitian');
   assert.equal(changed.prior_arrivals, 9);
