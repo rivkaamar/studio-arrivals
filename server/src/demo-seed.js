@@ -134,8 +134,14 @@ export function seedDemo(db, today = new Date()) {
         const [year, month] = opened.split('-').map(Number);
         const start = new Date(year, month - 1, 1);
         const end = new Date(year, month - 1 + months, 0);
-        const dates = absent ? [] : weeklyDates(start, end < today ? end : today, weekday)
+        let dates = absent ? [] : weeklyDates(start, end < today ? end : today, weekday)
           .filter((date) => date < today && rand() < attendance);
+        // About one in five stopped coming two to four weeks ago: the absences search finds her.
+        if (rand() < 0.2) {
+          const stopped = new Date(today);
+          stopped.setDate(stopped.getDate() - 14 - Math.floor(rand() * 14));
+          while (dates.length && dates.at(-1) > stopped) dates.pop();
+        }
         // A few came before, under an older count, and go past the 10 visits (overflow).
         // The rest stop at 10.
         let limit = 10 - prior;
