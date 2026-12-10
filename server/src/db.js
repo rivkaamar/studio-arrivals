@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STUDIOS } from './studios.js';
+import { seedDemo } from './demo-seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, '..', 'data');
@@ -208,6 +209,12 @@ function seed() {
   }
 
   insertUser.run('manager', hashPassword('manager'), 'manager', 'מנהלת');
+
+  // The public demo: all three studios, dated up to today.
+  if (process.env.STUDIO_SEED === 'demo') {
+    seedDemo(db);
+    return;
+  }
 
   const patients = [
     ['012345678', 'רונית אברהם', '050-1112233'],

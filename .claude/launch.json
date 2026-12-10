@@ -9,6 +9,15 @@
         "PORT=3001 npm run dev"
       ],
       "port": 5173
+    },
+    {
+      "name": "studio-demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "VITE_DEMO=1 npm run build --prefix client && rm -f /tmp/studio-demo-local.db && STUDIO_SEED=demo STUDIO_DB=/tmp/studio-demo-local.db PORT=3200 node --disable-warning=ExperimentalWarning server/src/index.js"
+      ],
+      "port": 3200
     }
   ]
 }
