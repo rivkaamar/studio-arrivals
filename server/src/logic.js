@@ -1,3 +1,5 @@
+import { DEFAULT_COMMITMENT_MONTHS, studioRules } from './studios.js';
+
 export const TREATMENT_TYPES = {
   dietitian: 'דיאטנית',
   children: 'ילדים',
@@ -73,12 +75,9 @@ export function openedMonth(commitment) {
   return commitment.commitment_month || commitment.valid_from || '';
 }
 
-// How many months a commitment is valid, counting its opening month.
-const COMMITMENT_MONTHS = { mix: 2, beitar: 2 };
-const DEFAULT_COMMITMENT_MONTHS = 3;
-
+// How many months a commitment is valid, counting its opening month. Set per studio in studios.js.
 export function commitmentMonths(studio) {
-  return COMMITMENT_MONTHS[studio] || DEFAULT_COMMITMENT_MONTHS;
+  return studioRules(studio)?.commitmentMonths || DEFAULT_COMMITMENT_MONTHS;
 }
 
 export function validUntil(studio, start) {
@@ -179,7 +178,7 @@ function latestCovering(commitments, month) {
 }
 
 /**
- * A commitment is valid for three months starting at its opening month (two at Studio Mix and Beitar 2).
+ * A commitment is valid from its opening month for the studio's commitmentMonths (studios.js).
  * An arrival uses the latest such commitment for that id, even past 10 visits.
  * Earlier dates consume a slot first. prior_arrivals counts toward the 10.
  */

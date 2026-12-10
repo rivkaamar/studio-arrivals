@@ -1,5 +1,9 @@
 import { useState } from 'react';
 
+// Quick sign-in buttons for each role: on the dev server, and in the public demo
+// (built with VITE_DEMO=1, on its own server with sample data only).
+const DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO === '1';
+
 export default function Login({ onSubmit, error }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +29,7 @@ export default function Login({ onSubmit, error }) {
         </div>
         <h1>הגעות לאומית</h1>
         <p className="login-sub">
-          {import.meta.env.DEV ? 'ניהול הגעות מול התחייבויות לאומית. אב-טיפוס מקומי עם נתוני דוגמה.' : 'ניהול הגעות מול התחייבויות לאומית.'}
+          {DEMO ? 'ניהול הגעות מול התחייבויות לאומית. גרסת הדגמה עם נתוני דוגמה בלבד.' : 'ניהול הגעות מול התחייבויות לאומית.'}
         </p>
         <label>
           שם משתמש
@@ -42,7 +46,7 @@ export default function Login({ onSubmit, error }) {
         </label>
         {error ? <p className="login-error">{error}</p> : null}
         <button className="primary" type="submit">כניסה</button>
-        {import.meta.env.DEV ? (
+        {DEMO ? (
         <div className="login-demo">
           <button type="button" onClick={() => enterAs('inshape')}>מזכירה · אינשייפ</button>
           <button type="button" onClick={() => enterAs('mix')}>מזכירה · סטודיו מיקס</button>

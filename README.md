@@ -1,151 +1,117 @@
-# הגעות לסדנאות
+# Studio Arrivals
 
-אב-טיפוס מקומי לניהול הגעות של מטופלות לסדנאות, מול התחייבויות של קופת חולים לאומית.
-הממשק בעברית, מימין לשמאל, ובנוי כמו גוגל שיטס: גיליון, לשוניות חודשים למטה, עריכה בתוך התא ומקלדת.
+[![CI](https://github.com/rivkaamar/studio-arrivals/actions/workflows/ci.yml/badge.svg)](https://github.com/rivkaamar/studio-arrivals/actions/workflows/ci.yml)
 
-הנתונים לדוגמה בלבד. אין כאן חיבור אמיתי ללאומית.
+**Three workshop studios tracked their health-fund commitments in hand-kept Google Sheets.
+Every arrival had to be matched by hand to the right commitment, counted toward its 10 visits,
+and reported to the health fund at the end of the month. This app does that matching for them.**
 
-## הרצה
+The secretary types two things, a date and a name, in a sheet that looks and works like Google Sheets.
+The server finds the patient, picks the commitment that is valid on that date, counts the visit,
+and colors the row: green when it's fine, yellow on the 10th visit, red when something is wrong.
+The monthly report to the health fund is then one click.
 
-צריך Node.js 22.
+An AI assistant can do the same through a built-in **MCP server**: *"log an arrival for Ronit today"*
+becomes a row in the sheet, checked by the same rules, written to an audit log with the old value.
+
+> Live demo: _coming soon_ · sample data only, one-click sign-in for each role
+> User guide (Hebrew): [docs/USER-GUIDE.he.md](docs/USER-GUIDE.he.md)
+
+<!-- Screenshot / GIF: docs/demo.gif -->
+
+## What each role sees
+
+| Role | Signs in with | Can do |
+| --- | --- | --- |
+| Secretary | the studio's private link, no password | record, edit and delete arrivals in her own studio only; export; absences |
+| Manager | username and password | all three studios: patients, commitments, imports, studio links, the bot key |
+| Owner | username and password | a board per client studio: commitments opened vs. what the health fund paid |
+| AI assistant | a bot key, over MCP | 15 tools in the sheet's own terms (patient, commitment, arrival), every change logged |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["React sheet<br/>(Vite, RTL, keyboard-first)"]
+  end
+  Bot["AI assistant<br/>(Claude, any MCP client)"]
+
+  subgraph Server["Node 22 · Express"]
+    REST["REST routes<br/>auth · sheet · owner"]
+    MCP["MCP endpoint /mcp<br/>JSON-RPC, 15 tools"]
+    Sheet["sheet.js<br/>writes + change log"]
+    Logic["logic.js<br/>pure rules: which commitment,<br/>visit count, status"]
+    Rules["studios.js<br/>per-studio settings"]
+    Excel["excel.js<br/>imports, health-fund report"]
+  end
+
+  DB[("SQLite<br/>node:sqlite")]
+
+  UI -- "fetch + poll every 4s" --> REST
+  Bot -- "Bearer bot key" --> MCP
+  REST --> Sheet
+  MCP --> Sheet
+  Sheet --> Logic
+  Logic --> Rules
+  REST --> Excel
+  Sheet --> DB
+```
+
+Both the web app and the bot go through the same `sheet.js` functions, so there is one set of rules
+and one audit log, whoever makes the change.
+
+## Design decisions worth a look
+
+- **The rules are pure functions.** `assignArrivals` in [`server/src/logic.js`](server/src/logic.js) takes patients,
+  commitments and arrivals and returns every arrival's commitment, visit number and status. Nothing is stored
+  that can be recomputed, so editing an old date re-sorts everything after it correctly. It is unit-tested on its own.
+- **Studio differences are configuration, not special cases.** How long a commitment stays valid
+  (three months at one studio, two at the others) lives in [`server/src/studios.js`](server/src/studios.js);
+  the server, the bot's instructions and the UI's columns all read it from there.
+- **An MCP server with no SDK.** [`server/src/mcp.js`](server/src/mcp.js) implements the protocol's stateless
+  HTTP transport directly, with a small schema builder that gives both the JSON Schema and the argument check.
+  Tools answer in domain terms and return only the rows asked for, to keep each call small.
+- **Every write is audited.** The change log keeps who changed what, with the value before and after.
+- **Links instead of passwords for secretaries.** Each studio has a link that opens its sheet, like a shared
+  Google Sheet. Renewing it ends every session opened through the old one.
+- **A spreadsheet UI built from scratch.** Selection ranges, keyboard navigation, in-cell editing with
+  autocomplete, copy, a date picker, Hebrew right-to-left. Rows stay where they were typed, like a real sheet.
+
+## Running it
+
+Node.js 22 is required (for the built-in `node:sqlite`).
 
 ```bash
 npm install
-npm run dev
+npm run dev        # http://localhost:5173, with sample data and quick sign-in buttons
 ```
-
-ואז לפתוח [http://localhost:5173](http://localhost:5173).
-
-| תפקיד | משתמש | סיסמה | מה אפשר לעשות |
-| --- | --- | --- | --- |
-| מזכירה של אינשייפ | `inshape` | `inshape` | לרשום, לערוך ולמחוק הגעות, ולייצא דוח, רק בגיליון של אינשייפ |
-| מזכירה של סטודיו מיקס | `mix` | `mix` | אותו דבר, רק בגיליון של סטודיו מיקס |
-| מזכירה של ביתר 2 | `beitar` | `beitar` | אותו דבר, רק בגיליון של ביתר 2 |
-| מנהלת | `manager` | `manager` | גם מטופלות, התחייבויות וייבוא, בכל אחד משלושת הסטודיואים |
-| הלוח שלי | `owner` | `owner` | בחירת לקוח, מימוש מול לאומית ומאגר |
-
-אפשר גם ללחוץ על כפתורי הכניסה המהירה במסך ההתחברות.
-
-לכל סטודיו יש גיליון נפרד: מטופלות, התחייבויות והגעות. מזכירה רואה רק את הסטודיו שלה, והשם שלו מופיע למעלה. המנהלת בוחרת סטודיו מהרשימה שליד הכותרת. נתוני הדוגמה נמצאים באינשייפ, ושני האחרים מתחילים ריקים.
-
-## קישור לכל סטודיו
-
-מזכירה לא צריכה שם משתמש וסיסמה. לכל סטודיו יש קישור קבוע, בצורה `https://<האתר>/s/<מפתח>`, שפותח ישר את גיליון ההגעות שלו, כמו קישור לגוגל שיטס. המנהלת מוצאת את הקישורים ב**הורדה ← קישורים לסטודיואים**, ומעתיקה ושולחת כל אחד למזכירה של אותו סטודיו.
-
-מי שיש לה קישור יכולה לרשום ולערוך הגעות באותו סטודיו, ורק בו. לכן שולחים אותו רק למזכירה. אם קישור הגיע למישהי אחרת, לוחצים **קישור חדש**: הישן מפסיק לעבוד מיד, גם במחשבים שכבר פתוחים עליו, ושולחים למזכירה את החדש.
-
-## איך רושמים הגעה
-
-בלשונית של החודש ממלאים רק שני דברים:
-
-1. תאריך, בפורמט `23/11/2026` או `2026-11-23`.
-2. שם, מתוך הרשימה. אפשר להקליד חלק מהשם, תעודת זהות או טלפון.
-
-תעודת זהות, סוג הטיפול, מספר ההתחייבות, מספר ההגעה והסטטוס ננעלים ומחושבים לבד.
-
-מקשים: חצים לניווט, Tab לתא הבא, Enter לשורה הבאה, F2 או הקלדה לעריכה, Escape לביטול, Delete על מספר השורה מוחק אותה.
-
-## השיוך להתחייבות
-
-לכל התחייבות יש חודש פתיחה, **התחייבות מחודש**. היא תקפה שלושה חודשים, כולל החודש הזה (בסטודיו מיקס ובביתר 2 חודשיים), והסיום מוצג בעמודה **תקפה עד**. כל חודש מעלים את קובץ ההתחייבויות של אותו חודש, והשורות מצטרפות לגיליון.
-
-הגעה משויכת להתחייבות האחרונה של אותה תעודת זהות שעדיין בתוקף בחודש של התאריך. לכן כשיש התחייבות חדשה, ההגעות עוברות אליה כבר בחודש השלישי של הישנה. אם אין חדשה, גם החודש השלישי מקבל הגעות.
-
-העמודה **כמה הגעות השתמשו** סופרת הגעות קודמות והגעות מהגיליון. בעשירית הסטטוס מלאה, ומעבר לזה גלישה. גם בגלישה ההגעה נשארת על ההתחייבות האחרונה.
-
-## נעדרות
-
-הכפתור **נעדרות** למעלה. מזינים את חודש פתיחת ההתחייבויות, ומתאריך עד תאריך. הרשימה היא מי שנפתחה לה התחייבות באותו חודש ולא נרשמה לה הגעה בטווח. **הורדת אקסל** שומרת את אותה רשימה, עם שם, תעודת זהות, טלפון, מספר התחייבות וכמה הגעות כבר השתמשו.
-
-הספירה היא לפי סדר התאריכים, לא לפי סדר ההקלדה.
-
-| סטטוס בהגעה | משמעות | צבע |
-| --- | --- | --- |
-| ✔ תקין | שויכה להתחייבות, ועוד לא ההגעה העשירית | ירוק |
-| ✔ הגעה אחרונה להתחייבות | זו הגעה מספר 10 | צהוב |
-| ⚠ אין התחייבות תקפה בתאריך הזה | אין התחייבות פתוחה בחודש הזה | אדום |
-| ⚠ השם לא נמצא ברשימה | השם לא תואם מטופלת | אדום |
-
-בלשונית ההתחייבויות: **פעילה** (נשארו הגעות), **מלאה** (10 מתוך 10), **גלישה** (יותר מ-10, וההגעות נשארות על אותה התחייבות).
-
-## מה רואים בנתוני הדוגמה
-
-בנובמבר 2026:
-
-- רונית אברהם: בנובמבר יש לה גם התחייבות מספטמבר וגם מנובמבר, וההגעות הולכות לנובמבר (`C-1002`).
-- מיכל לוי: ההגעות בנובמבר הולכות להתחייבות החדשה, גיל שלישי (`C-2002`).
-- יעל כהן: בנובמבר אין התחייבות תקפה (אדום). אוקטובר ודצמבר תקינים.
-- ענת לא ברשימה: השם לא קיים (אדום).
-- שרה ביטון: אין לה התחייבות (אדום).
-- תמר גלישה: ההתחייבות כבר על 10, וההגעה בנובמבר נשארת עליה כגלישה.
-- אורית שלם: התחייבות מלאה בלי הגעה נוספת, הסטטוס מלאה.
-
-## ייבוא
-
-בקובץ ← ייבוא. קודם מטופלות, אחר כך התחייבויות. אפשר אקסל או CSV ב-UTF-8 (גם Excel בעברית של Windows, בחלונות-1255).
-
-מטופלות: `שם`, `ת.ז`, `טלפון`.
-התחייבויות: `מספר התחייבות`, `ת.ז`, `סוג התחייבות`, `תקפה מחודש`, `תקפה עד חודש`, `הגעות קודמות`.
-
-סוג ההתחייבות הוא דיאטנית, ילדים או גיל שלישי. חודש אפשר לכתוב `11/2026` או `2026-11`. תעודת זהות נשמרת כטקסט; אם האקסל הוריד אפס מוביל ומדובר במספר קצר מ-9 ספרות, הוא מושלם ל-9 ספרות.
-
-שורה שכבר קיימת מתעדכנת. שורה שבורה מדווחת ולא עוצרת את השאר. קבצי דוגמה נמצאים בתיקייה `samples`.
-
-## ייצוא לבוט של לאומית
-
-קובץ ← הורדת דיווח ללאומית. בוחרים חודש, ורואים על המסך כמה הגעות וכמה התחייבויות ייכנסו לקובץ. מעל גיליון החודש מופיע אותו סיכום. מתקבל אקסל בגיליון `בוט`, שורה לכל התחייבות שהייתה לה לפחות הגעה אחת באותו חודש, ועמודות:
-
-`ID`, `Commitment`, `Workshop`, `Date1` … `Date10`, `AutomationStatus`, `ClientName`
-
-`Date1` הוא התאריך המוקדם בחודש, `Date2` הבא אחריו, והשאר נשארים ריקים. תאריכים נשמרים כתאריך אקסל. הגעה בלי התחייבות, או שם שלא זוהה, לא נכנסת לדוח, ומופיעה באזהרה מעל הגיליון.
-
-## הלוח שלי
-
-כניסה עם `owner` / `owner`, ואז בחירה בין אינשייפ, סטודיו מיקס וביתר 2. זה המסך של בעלת הסטודיו. המזכירה והמנהלת נשארות בגיליון ההגעות.
-
-לכל לקוח שני קבצים:
-
-1. **התחייבויות שנפתחו**, באותו מבנה כמו ייבוא ההתחייבויות בגיליון. מכאן יודעים באיזה חודש נפתחה כל התחייבות.
-2. **דיווח ללאומית**. שורה לכל התחייבות, עם `ID`, `Commitment` ו־`Date1` עד `Date10`. מספר ההתחייבות מקשר בין הקבצים. כל תאריך מלא נספר כהגעה שדווחה, מתוך 10.
-
-**הורדת מאגר** שומרת אקסל: שורה לכל אישה, עמודה לכל חודש בשנה (כן אם נפתחה התחייבות בחודש), וכמה נפתחו. **מימשה זכאות** היא כן אם נפתחו 5 התחייבויות באותה שנה.
-
-העלאה חדשה של דיווח ללאומית מחליפה את הדיווח הקודם של אותו לקוח. ייבוא התחייבויות מוסיף ומעדכן, ולא מוחק שורות ישנות.
-
-## איפוס ובדיקות
 
 ```bash
-npm test
-npm run reset
+npm test           # server (node:test) and client (Vitest + Testing Library)
+npm run test:e2e   # Playwright: sign in, record an arrival, see it matched and colored
 ```
 
-`npm run reset` מוחק את בסיס הנתונים. צריך להפסיק את השרת לפני כן, ובהרצה הבאה נטענים שוב נתוני הדוגמה.
+The production app runs on Fly.io (`fly.toml`); CI tests every push and deploys `main` only after the
+unit and end-to-end tests pass. The public demo is a separate Fly app (`fly.demo.toml`) with sample data
+only and no volume, so it starts fresh whenever it sleeps.
 
-## העלאה ל-Fly.io
+## Project layout
 
-המקום להעלאה הוא [Fly.io](https://fly.io), אזור פרנקפורט (`fra`). מכונה אחת נשארת דולקת ומגישה גם את המסך וגם את השרת, ודיסק קטן שומר את קובץ ה-SQLite בין עדכונים. בהרשמה בוחרים במסלול **Free** (לא Pay As You Go). הוא דורש כרטיס אשראי, ונותן 5 דולר שימוש בכל חודש, בלי דמי הרשמה או מינימום. לפי המחשבון של Fly (דצמבר 2026), בפרנקפורט מכונה דולקת בגודל הזה (shared-cpu-1x, 512MB) עולה 4.26 דולר לחודש, ודיסק של 1GB עוד 0.15 דולר, סה"כ 4.41 דולר. תעבורה יוצאת באירופה עולה 0.02 דולר ל-GB, והיא זניחה כאן. כל עוד יש מכונה אחת והשימוש נשאר מתחת ל-5 דולר, החשבון נשאר 0. אם עוברים את ה-5 דולר, האפליקציה ממשיכה לרוץ ועוברת ל-Pay As You Go, והכרטיס מחויב. לכן:
-
-- מעלים תמיד עם `--ha=false`, כדי שלא ייווצרו שתי מכונות.
-- לא מקצים IPv4 ייעודי (dedicated), כי הוא עולה 2 דולר לחודש. ה-IPv4 המשותף וה-IPv6 בחינם ומספיקים.
-- לא מוסיפים תוכנית תמיכה בתשלום.
-
-הסיסמה של המנהלת בענן נקבעת לפני ההפעלה הראשונה, והגיליון עולה ריק בלי נתוני הדוגמה. הסיסמה נשמרת בהפעלה הראשונה, ושינוי מאוחר שלה ב-`fly secrets` לא משנה את הכניסה הקיימת. המזכירות נכנסות דרך הקישורים, ולא צריכות סיסמה. סיסמה ללוח (`STUDIO_OWNER_PASSWORD`) רשות, וגם היא נקבעת בהפעלה הראשונה שבה היא מוגדרת. מקומית, `npm run dev` נשאר עם הסיסמאות שבטבלה למעלה ונתוני הדוגמה.
-
-```bash
-fly auth login
-fly apps create studio-arrivals
-fly volumes create studio_data --region fra --size 1 -a studio-arrivals
-fly secrets set STUDIO_MANAGER_PASSWORD='סיסמה-למנהלת' STUDIO_OWNER_PASSWORD='סיסמה-ללוח' --stage -a studio-arrivals
-fly deploy --ha=false
 ```
-
-`--ha=false` משאיר מכונה אחת. לקובץ SQLite אי אפשר לשתף דיסק בין שתי מכונות. אם השם `studio-arrivals` תפוס, מחליפים אותו גם ב-`fly.toml`.
-
-## חיבור לבוט
-
-בוט AI (למשל Grok או Claude) יכול לעבוד ישירות מול הגיליונות דרך מחבר MCP, בלי דפדפן ובלי תאים ונוסחאות. הוא מחפש מטופלת, משנה התחייבות או רושם הגעה, והשרת עצמו משייך, סופר וקובע סטטוס, כמו בגיליון.
-
-1. המנהלת פותחת **הורדה ← חיבור לבוט** ולוחצת **יצירת מפתח**. מוצגת כתובת סודית, `https://<האתר>/mcp/<מפתח>`, והיא מוצגת רק פעם אחת.
-2. בבוט מוסיפים מחבר MCP מותאם אישית ומדביקים את הכתובת הסודית. לבוט שיש לו שדה מוסתר למפתח אפשר במקום זה לתת את `https://<האתר>/mcp` ואת המפתח, שנשלח ככותרת `Authorization: Bearer`.
-
-לבוט יש גישה לשלושת הסטודיואים: מטופלות, התחייבויות, הגעות ונעדרות. כל שינוי, שלו או של המנהלת, נרשם ביומן עם הערך הקודם. הבוט רואה את היומן בפעולה `recent_changes`, וכך אפשר לבדוק מה הוא שינה ולהחזיר טעות. אם המפתח דלף, לוחצים **מפתח חדש** או **ביטול המפתח**, והישן מפסיק לעבוד מיד.
+server/src/
+  index.js          app setup
+  routes/           auth, sheet, bot key, owner board
+  http/             shared middleware: auth checks, uploads
+  studios.js        per-studio settings
+  logic.js          pure business rules (+ logic.test.js)
+  sheet.js          reads and writes, change log
+  mcp.js            the MCP server for the AI assistant
+  excel.js          Excel/CSV import and the health-fund report
+client/src/
+  App.jsx           the screen, put together
+  hooks/            session, sheet editing, month tabs, toasts
+  sheet/            column definitions and row layout (pure, tested)
+  components/       Spreadsheet, TopBar, SheetTabs, dialogs/
+e2e/                Playwright tests
+```

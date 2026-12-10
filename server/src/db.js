@@ -3,6 +3,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STUDIOS } from './studios.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, '..', 'data');
@@ -172,11 +173,7 @@ db.exec(`
   WHERE sheet_row IS NOT NULL
 `);
 
-export const STUDIOS = [
-  { id: 'inshape', name: 'אינשייפ' },
-  { id: 'mix', name: 'סטודיו מיקס' },
-  { id: 'beitar', name: 'ביתר 2' },
-];
+export { STUDIOS };
 
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');

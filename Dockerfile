@@ -9,6 +9,9 @@ RUN npm install
 
 COPY server/src server/src
 COPY client client
+# VITE_DEMO=1 builds the public demo: quick sign-in buttons for each role.
+ARG VITE_DEMO=
+ENV VITE_DEMO=$VITE_DEMO
 RUN npm run build --prefix client
 
 ENV NODE_ENV=production
