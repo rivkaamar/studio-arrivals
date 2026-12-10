@@ -14,7 +14,8 @@ The monthly report to the health fund is then one click.
 An AI assistant can do the same through a built-in **MCP server**: *"log an arrival for Ronit today"*
 becomes a row in the sheet, checked by the same rules, written to an audit log with the old value.
 
-> Live demo: _coming soon_ · sample data only, one-click sign-in for each role
+> **Live demo: [studio-arrivals-demo.fly.dev](https://studio-arrivals-demo.fly.dev)** · sample data only, one-click sign-in for each role.
+> It sleeps when idle, so the first visit takes a few seconds, and starts over with fresh data.
 > User guide (Hebrew): [docs/USER-GUIDE.he.md](docs/USER-GUIDE.he.md)
 
 <!-- Screenshot / GIF: docs/demo.gif -->
