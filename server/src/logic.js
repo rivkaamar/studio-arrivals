@@ -159,6 +159,15 @@ function covers(commitment, month) {
   return Boolean(start) && start <= month && month <= end;
 }
 
+// The newest opening month at or before this month, or else the first one after it,
+// so a row with no commitment shows which commitment it missed.
+function lastCommitmentMonth(commitments, month) {
+  const opened = commitments.map(openedMonth).filter(Boolean).sort();
+  const before = opened.filter((start) => start <= month);
+  if (before.length) return before[before.length - 1];
+  return opened[0] || '';
+}
+
 function latestCovering(commitments, month) {
   return commitments
     .filter((commitment) => covers(commitment, month))
@@ -208,6 +217,7 @@ export function assignArrivals(patients, commitments, arrivals) {
       treatment_label: '',
       commitment_number: '',
       commitment_month: '',
+      last_commitment_month: '',
       visit_number: null,
       status: 'unknown_name',
       status_label: ARRIVAL_STATUS.unknown_name,
@@ -219,7 +229,9 @@ export function assignArrivals(patients, commitments, arrivals) {
     }
 
     const month = monthOf(arrival.date);
-    const target = latestCovering(commitmentsByPatient.get(patient.id_number) || [], month);
+    const patientCommitments = commitmentsByPatient.get(patient.id_number) || [];
+    enriched.last_commitment_month = lastCommitmentMonth(patientCommitments, month);
+    const target = latestCovering(patientCommitments, month);
 
     if (!target) {
       enriched.status = 'no_commitment';

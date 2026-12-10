@@ -136,7 +136,10 @@ function patientSuggestions(patients, query, asId = false) {
     }));
 }
 
-function buildColumns(view, patients) {
+// Studios whose commitments last two months see when the patient's last commitment opened.
+const LAST_COMMITMENT_STUDIOS = ['mix', 'beitar'];
+
+function buildColumns(view, patients, studio) {
   if (view === 'patients') {
     return [
       {
@@ -324,6 +327,11 @@ function buildColumns(view, patients) {
       getValue: (row) => formatMonth(row.commitment_month),
       getEditValue: (row) => formatMonth(row.commitment_month),
     },
+    ...(LAST_COMMITMENT_STUDIOS.includes(studio) ? [{
+      ...locked('last_commitment_month', 'התחייבות אחרונה מחודש', 150, true),
+      getValue: (row) => formatMonth(row.last_commitment_month),
+      getEditValue: (row) => formatMonth(row.last_commitment_month),
+    }] : []),
     {
       ...locked('visit_number', 'מספר הגעה', 110, true),
       getValue: (row) => (row.visit_number == null ? '' : String(row.visit_number)),
@@ -509,7 +517,7 @@ export default function App() {
   const selectedReport = reportCounts(state?.arrivals || [], selectedReportMonth);
 
   const columns = useMemo(() => {
-  const built = buildColumns(view, patients);
+  const built = buildColumns(view, patients, state?.user?.studio);
   if (view !== 'arrivals' && !manager) {
     return built.map((column) => ({
       ...column,
@@ -519,7 +527,7 @@ export default function App() {
     }));
   }
   return built;
-}, [view, patients, manager]);
+}, [view, patients, manager, state?.user?.studio]);
   const editableSheet = view === 'arrivals' || manager;
   const rows = view === 'patients' ? patientRows : view === 'commitments' ? commitmentRows : arrivalRows;
   const draft = view === 'arrivals' || !editableSheet

@@ -223,4 +223,7 @@ test('Studio Mix and Beitar 2 commitments are valid for two months, Inshape for 
   assert.equal(result.commitments[0].valid_until, '2026-12');
   assert.equal(result.arrivals[0].commitment_number, 'M-1');
   assert.equal(result.arrivals[1].status, 'no_commitment');
+  assert.equal(result.arrivals[1].last_commitment_month, '2026-11');
+  const early = assignArrivals(patients, mixCommitments, [{ id: 3, date: '2026-10-05', patient_id: '012345678', patient_name: '' }]);
+  assert.equal(early.arrivals[0].last_commitment_month, '2026-11');
 });

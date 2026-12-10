@@ -326,7 +326,7 @@ function registerTool(name, { description, inputSchema, annotations }, handler) 
 
   const commitmentFields = {
     type: str().optional().describe('דיאטנית, ילדים או גיל שלישי'),
-    commitment_month: str().optional().describe('חודש פתיחה, לדוגמה 11/2026. התוקף מחושב: שלושה חודשים'),
+    commitment_month: str().optional().describe('חודש פתיחה, לדוגמה 11/2026. התוקף מחושב: שלושה חודשים, ובסטודיו מיקס ובביתר 2 חודשיים'),
     prior_arrivals: int(0, 10).optional().describe('הגעות שהיו לפני הגיליון, 0 עד 10'),
   };
 
