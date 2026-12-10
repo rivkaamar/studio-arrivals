@@ -1,5 +1,7 @@
 # The public demo, a separate app from production: sample data only, quick sign-in for each role.
-# Deploy: flyctl deploy --config fly.demo.toml
+# Deploy: flyctl deploy --config fly.demo.toml --ha=false
+# One machine only: each machine has its own database in /tmp, so with two a visitor's
+# requests could land on either, and her changes would seem to come and go.
 # No volume: the database lives in /tmp, so it starts over with fresh sample data
 # whenever the machine stops after a quiet spell, and visitors' edits don't pile up.
 app = "studio-arrivals-demo"
