@@ -26,7 +26,7 @@ const ACTOR = 'bot';
 
 const INSTRUCTIONS = `ניהול הגעות לסדנאות של שלושה סטודיואים, מול התחייבויות של לאומית.
 לכל סטודיו גיליון משלו: מטופלות, התחייבויות והגעות. כל כלי מקבל studio: inshape (אינשייפ), mix (סטודיו מיקס) או beitar (ביתר 2).
-התחייבות תקפה שלושה חודשים מחודש הפתיחה, ל-10 הגעות. השרת משייך כל הגעה להתחייבות, וסופר וקובע סטטוס לבד. אין צורך לחשב.
+התחייבות תקפה מחודש הפתיחה, ל-10 הגעות. מספר החודשים לכל סטודיו: ${STUDIOS.map((studio) => `${studio.name} ${studio.commitmentMonths}`).join(', ')}. השרת משייך כל הגעה להתחייבות, וסופר וקובע סטטוס לבד. אין צורך לחשב.
 תאריך: 23/11/2026. חודש: 11/2026. סוג התחייבות: דיאטנית, ילדים או גיל שלישי.
 בעדכון שולחים רק את השדות שמשתנים. לפני מחיקה כדאי לוודא מול המשתמשת. כל שינוי נרשם ביומן (recent_changes) עם הערך הקודם, כך שאפשר להחזיר אותו.`;
 
@@ -187,6 +187,7 @@ function registerTool(name, { description, inputSchema, annotations }, handler) 
     return {
       studio: studio.id,
       name: studio.name,
+      commitment_months: studio.commitmentMonths,
       patients: state.patients.length,
       commitments: state.commitments.length,
       arrivals: state.arrivals.length,
