@@ -210,10 +210,10 @@ test('owner board counts Leumit dates and eligibility after five openings in a y
   assert.equal(matched.summary.reportOnly, 0);
 });
 
-test('a Studio Mix commitment is valid for two months, other studios for three', () => {
+test('Studio Mix and Beitar 2 commitments are valid for two months, Inshape for three', () => {
   assert.equal(validUntil('mix', '2026-11'), '2026-12');
   assert.equal(validUntil('inshape', '2026-11'), '2027-01');
-  assert.equal(validUntil('beitar', '2026-12'), '2027-02');
+  assert.equal(validUntil('beitar', '2026-12'), '2027-01');
   const mixCommitments = [{ studio_id: 'mix', commitment_number: 'M-1', patient_id: '012345678', type: 'dietitian', commitment_month: '2026-11', prior_arrivals: 0 }];
   const mixArrivals = [
     { id: 1, date: '2026-12-20', patient_id: '012345678', patient_name: '' },

@@ -74,7 +74,7 @@ export function openedMonth(commitment) {
 }
 
 // How many months a commitment is valid, counting its opening month.
-const COMMITMENT_MONTHS = { mix: 2 };
+const COMMITMENT_MONTHS = { mix: 2, beitar: 2 };
 const DEFAULT_COMMITMENT_MONTHS = 3;
 
 export function commitmentMonths(studio) {
@@ -170,7 +170,7 @@ function latestCovering(commitments, month) {
 }
 
 /**
- * A commitment is valid for three months starting at its opening month (two at Studio Mix).
+ * A commitment is valid for three months starting at its opening month (two at Studio Mix and Beitar 2).
  * An arrival uses the latest such commitment for that id, even past 10 visits.
  * Earlier dates consume a slot first. prior_arrivals counts toward the 10.
  */
