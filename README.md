@@ -18,7 +18,30 @@ becomes a row in the sheet, checked by the same rules, written to an audit log w
 > It sleeps when idle, so the first visit takes a few seconds, and starts over with fresh data.
 > User guide (Hebrew): [docs/USER-GUIDE.he.md](docs/USER-GUIDE.he.md)
 
-<!-- Screenshot / GIF: docs/demo.gif -->
+![The arrivals sheet: green when the arrival is matched, yellow on the 10th visit, red when there is no valid commitment or the name isn't on the list](docs/screenshots/arrivals.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/commitments.png" alt="The commitments sheet: valid until, visits used, visits left, status"></td>
+    <td width="50%"><img src="docs/screenshots/absences.png" alt="Absences: commitments opened in a month with no arrival between two dates"></td>
+  </tr>
+  <tr>
+    <td><b>Commitments.</b> Valid-until, visits used and left, and status are all computed.</td>
+    <td><b>Absences.</b> Who opened a commitment and stopped coming, to call back.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/owner-board.png" alt="The owner's board: commitments opened in a month and how many visits Leumit paid for"></td>
+    <td>
+      <b>The owner's board.</b> For each client studio: the commitments opened in a month,
+      against the health fund's own report of what it paid for (10/10, 7/10, not reported).
+      <br><br>
+      All screenshots are from the demo, with made-up data
+      (<code>node scripts/screenshots.mjs</code> retakes them).
+    </td>
+  </tr>
+</table>
+
+<!-- GIF of the bot: docs/demo.gif -->
 
 ## What each role sees
 
