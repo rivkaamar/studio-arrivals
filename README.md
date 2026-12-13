@@ -41,7 +41,7 @@ becomes a row in the sheet, checked by the same rules, written to an audit log w
   </tr>
 </table>
 
-![The bot at work: a sentence in Hebrew to Claude records an arrival and the row turns green in the sheet, then a question lists who hasn't come since the start of the month, then a correction moves the arrival to the right patient](docs/demo.gif)
+<img src="docs/demo.gif" width="900" alt="The bot at work: a sentence in Hebrew to Claude records an arrival and the row turns green in the sheet, then a question lists who hasn't come since the start of the month, then a correction moves the arrival to the right patient">
 
 <sub>The bot, through the MCP connector on the demo: record an arrival, ask who hasn't come, fix a mistake. Typing is sped up.</sub>
 
