@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { describe, test, after, before } from 'node:test';
 import * as XLSX from 'xlsx';
 import { readLeumitReport } from './excel.js';
@@ -568,4 +569,30 @@ test('the one-time Google Sheets move previews, then replaces the arrivals in th
   assert.equal(log[0].after.arrival_ids.length, 4);
   assert.equal(log[0].before.arrivals.length, 4);
 });
+});
+
+// Runs outside the suite above: it starts its own demo database in a child process.
+test('the demo keeps its bot key from STUDIO_DEMO_BOT_KEY when its database starts over', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-demo-'));
+  const dbUrl = new URL('./db.js', import.meta.url).href;
+  const check = `const { checkBotKey } = await import(${JSON.stringify(dbUrl)});
+    console.log(checkBotKey('sa_demo_fixed'), checkBotKey('sa_other'));`;
+  try {
+    for (let start = 0; start < 2; start += 1) {
+      fs.rmSync(path.join(dir, 'demo.db'), { force: true });
+      const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', check], {
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          STUDIO_SEED: 'demo',
+          STUDIO_DB: path.join(dir, 'demo.db'),
+          STUDIO_DEMO_BOT_KEY: 'sa_demo_fixed',
+        },
+        encoding: 'utf8',
+      });
+      assert.equal(out.trim(), 'true false');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
