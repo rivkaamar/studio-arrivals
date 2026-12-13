@@ -24,10 +24,15 @@ import {
 
 const ACTOR = 'bot';
 
-const INSTRUCTIONS = `ניהול הגעות לסדנאות של שלושה סטודיואים, מול התחייבויות של לאומית.
+// Today's date in Israel, as dd/mm/yyyy: the bot needs it to read "today" and "this month".
+function israelToday(now = new Date()) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
+}
+
+const instructions = (today = israelToday()) => `ניהול הגעות לסדנאות של שלושה סטודיואים, מול התחייבויות של לאומית.
 לכל סטודיו גיליון משלו: מטופלות, התחייבויות והגעות. כל כלי מקבל studio: inshape (אינשייפ), mix (סטודיו מיקס) או beitar (ביתר 2).
 התחייבות תקפה מחודש הפתיחה, ל-10 הגעות. מספר החודשים לכל סטודיו: ${STUDIOS.map((studio) => `${studio.name} ${studio.commitmentMonths}`).join(', ')}. השרת משייך כל הגעה להתחייבות, וסופר וקובע סטטוס לבד. אין צורך לחשב.
-תאריך: 23/11/2026. חודש: 11/2026. סוג התחייבות: דיאטנית, ילדים או גיל שלישי.
+היום: ${today} (שעון ישראל), והחודש הנוכחי: ${today.slice(3)}. תאריך כותבים יום/חודש/שנה, וחודש כותבים חודש/שנה. סוג התחייבות: דיאטנית, ילדים או גיל שלישי.
 בעדכון שולחים רק את השדות שמשתנים. לפני מחיקה כדאי לוודא מול המשתמשת. כל שינוי נרשם ביומן (recent_changes) עם הערך הקודם, כך שאפשר להחזיר אותו.`;
 
 function resolveStudio(value) {
@@ -461,7 +466,7 @@ async function answer(message) {
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'studio-arrivals', title: 'הגעות לאומית', version: '1.0.0' },
-        instructions: INSTRUCTIONS,
+        instructions: instructions(),
       };
       break;
     }

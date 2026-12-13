@@ -213,6 +213,9 @@ function seed() {
   // The public demo: all three studios, dated up to today.
   if (process.env.STUDIO_SEED === 'demo') {
     seedDemo(db);
+    // The demo's database starts over on every restart. A fixed key from a Fly secret
+    // keeps a connected bot working through that.
+    if (process.env.STUDIO_DEMO_BOT_KEY) setBotKey(process.env.STUDIO_DEMO_BOT_KEY);
     return;
   }
 
@@ -383,13 +386,17 @@ function hashKey(key) {
 
 export function newBotKey() {
   const key = `sa_${randomBytes(24).toString('base64url')}`;
+  setBotKey(key);
+  return key;
+}
+
+export function setBotKey(key) {
   db.prepare(
     "INSERT INTO settings (name, value) VALUES ('bot_key', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
   ).run(hashKey(key).toString('hex'));
   db.prepare(
     "INSERT INTO settings (name, value) VALUES ('bot_key_created', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
   ).run(new Date().toISOString());
-  return key;
 }
 
 export function removeBotKey() {

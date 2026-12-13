@@ -4,6 +4,7 @@
 # requests could land on either, and her changes would seem to come and go.
 # No volume: the database lives in /tmp, so it starts over with fresh sample data
 # whenever the machine stops after a quiet spell, and visitors' edits don't pile up.
+# The bot key survives that: it comes from the secret STUDIO_DEMO_BOT_KEY (fly secrets set).
 app = "studio-arrivals-demo"
 primary_region = "fra"
 
