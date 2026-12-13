@@ -424,7 +424,10 @@ test('the bot connector needs the manager-made key and edits through the sheet r
     clientInfo: { name: 'test', version: '1' },
   });
   assert.equal(init.status, 200);
-  assert.ok((await init.json()).result.instructions.includes('inshape'));
+  const { instructions } = (await init.json()).result;
+  assert.ok(instructions.includes('inshape'));
+  const today = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+  assert.ok(instructions.includes(`היום: ${today}`));
 
   const listed = await (await mcp(made.key, 'tools/list')).json();
   const names = listed.result.tools.map((item) => item.name);
