@@ -42,7 +42,7 @@ function auth(token, extra = {}) {
 }
 
 describe('studio api', { concurrency: false }, () => {
-test('sample November arrivals use the latest open commitment', async () => {
+test('sample November arrivals fill the oldest open commitment first', async () => {
   const token = await login('inshape');
   const response = await fetch(`${base}/api/state`, { headers: auth(token) });
   const state = await response.json();
@@ -51,13 +51,15 @@ test('sample November arrivals use the latest open commitment', async () => {
   assert.deepEqual(
     ronit.map((arrival) => [arrival.date, arrival.commitment_number, arrival.visit_number, arrival.status]),
     [
-      ['2026-11-02', 'C-1002', 1, 'ok'],
-      ['2026-11-09', 'C-1002', 2, 'ok'],
-      ['2026-11-16', 'C-1002', 3, 'ok'],
+      ['2026-11-02', 'C-1001', 10, 'last'],
+      ['2026-11-09', 'C-1002', 1, 'ok'],
+      ['2026-11-16', 'C-1002', 2, 'ok'],
     ],
   );
   const michal = november.filter((arrival) => arrival.name === 'מיכל לוי');
-  assert.equal(michal[0].treatment_label, 'גיל שלישי');
+  assert.equal(michal[0].treatment_label, 'ילדים');
+  assert.equal(michal[1].status, 'last');
+  assert.equal(michal[2].treatment_label, 'גיל שלישי');
   assert.equal(michal[2].commitment_number, 'C-2002');
   assert.equal(november.find((arrival) => arrival.date === '2026-11-05').status, 'no_commitment');
   assert.equal(november.find((arrival) => arrival.date === '2026-11-06').status, 'unknown_name');
@@ -194,12 +196,13 @@ test('manager import keeps a leading zero and the monthly file uses Date1 onward
   assert.equal(sheet.O1.v, 'ClientName');
   const report = readLeumitReport(bytes, 'report.xlsx');
   const next = report.find((row) => row.commitment_number === 'C-1002');
-  assert.equal(report.some((row) => row.commitment_number === 'C-1001'), false);
+  const first = report.find((row) => row.commitment_number === 'C-1001');
+  assert.deepEqual(first.dates, ['2026-11-02']);
   assert.equal(report.some((row) => row.person_name === 'יעל כהן'), false);
   assert.equal(report.some((row) => row.person_name === 'ענת לא ברשימה'), false);
   assert.equal(next.id_number, '012345678');
   assert.equal(next.person_name, 'רונית אברהם');
-  assert.deepEqual(next.dates, ['2026-11-02', '2026-11-09', '2026-11-16']);
+  assert.deepEqual(next.dates, ['2026-11-09', '2026-11-16']);
   const tamar = report.find((row) => row.commitment_number === 'C-7001');
   assert.deepEqual(tamar.dates, ['2026-11-12']);
   const grid = XLSX.utils.sheet_to_json(sheet, { defval: '' });
@@ -296,9 +299,9 @@ test('arrivals download is an excel workbook for one month or the whole file', a
   const ronit = rows.find((row) => row['ת.ז'] === '012345678' && row['תאריך'] === '02/11/2026');
   assert.equal(ronit['שם'], 'רונית אברהם');
   assert.equal(ronit['סוג טיפול'], 'דיאטנית');
-  assert.equal(ronit['מספר התחייבות'], 'C-1002');
-  assert.equal(ronit['מספר הגעה'], '1');
-  assert.equal(ronit['סטטוס'], '✔ תקין');
+  assert.equal(ronit['מספר התחייבות'], 'C-1001');
+  assert.equal(ronit['מספר הגעה'], '10');
+  assert.equal(ronit['סטטוס'], '✔ הגעה אחרונה להתחייבות');
   const unknown = rows.find((row) => row['שם'] === 'ענת לא ברשימה');
   assert.equal(unknown['סטטוס'], '⚠ השם לא נמצא ברשימה');
 

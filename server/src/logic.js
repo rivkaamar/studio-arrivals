@@ -167,20 +167,36 @@ function lastCommitmentMonth(commitments, month) {
   return opened[0] || '';
 }
 
-function latestCovering(commitments, month) {
-  return commitments
-    .filter((commitment) => covers(commitment, month))
-    .sort((a, b) => {
-      const byMonth = openedMonth(b).localeCompare(openedMonth(a));
-      if (byMonth !== 0) return byMonth;
-      return String(b.commitment_number).localeCompare(String(a.commitment_number), 'en');
-    })[0];
+// Commitment numbers compare as numbers when they are numbers: 99 comes before 100.
+function compareCommitmentNumbers(a, b) {
+  const left = commitmentKey(a);
+  const right = commitmentKey(b);
+  if (/^\d+$/.test(left) && /^\d+$/.test(right) && left.length !== right.length) {
+    return left.length - right.length;
+  }
+  return left.localeCompare(right, 'en');
+}
+
+// Oldest first: by opening month, then by the lower commitment number.
+function oldestFirst(a, b) {
+  return openedMonth(a).localeCompare(openedMonth(b)) || compareCommitmentNumbers(a.commitment_number, b.commitment_number);
+}
+
+// The oldest commitment valid this month that still has room for a visit.
+// When every valid commitment is full, the visit is overflow on the newest one.
+function pickCommitment(commitments, month, usedOf) {
+  const valid = commitments.filter((commitment) => covers(commitment, month)).sort(oldestFirst);
+  if (!valid.length) return null;
+  return valid.find((commitment) => usedOf(commitment) < 10) || valid[valid.length - 1];
 }
 
 /**
  * A commitment is valid from its opening month for the studio's commitmentMonths (studios.js).
- * An arrival uses the latest such commitment for that id, even past 10 visits.
- * Earlier dates consume a slot first. prior_arrivals counts toward the 10.
+ * An arrival uses the oldest such commitment for that id that has fewer than 10 visits
+ * (oldest by opening month, then by the lower commitment number), so a full commitment
+ * passes the next visit on to the next valid one. It is overflow only when every valid
+ * commitment is full. Arrivals are counted in date order, so changing an old one
+ * re-assigns everything after it. prior_arrivals counts toward the 10.
  */
 export function assignArrivals(patients, commitments, arrivals) {
   const patientById = new Map(patients.map((patient) => [patient.id_number, patient]));
@@ -230,7 +246,7 @@ export function assignArrivals(patients, commitments, arrivals) {
     const month = monthOf(arrival.date);
     const patientCommitments = commitmentsByPatient.get(patient.id_number) || [];
     enriched.last_commitment_month = lastCommitmentMonth(patientCommitments, month);
-    const target = latestCovering(patientCommitments, month);
+    const target = pickCommitment(patientCommitments, month, usedOf);
 
     if (!target) {
       enriched.status = 'no_commitment';
