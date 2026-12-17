@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, downloadFile } from '../api';
 import { formatMonthTab } from '../format';
-import { DownloadIcon, GridIcon, LogoutIcon, TableIcon } from './Icons';
+import { DownloadIcon, TableIcon } from './Icons';
 import Spreadsheet from './Spreadsheet';
-
-const CLIENT_KEY = 'studio-owner-client';
 
 function reportedText(row) {
   if (!row.in_report) return 'לא דווח';
@@ -23,95 +21,39 @@ function markText(count) {
   return String(count);
 }
 
-export default function OwnerBoard({ user, onLogout }) {
-  const [studios, setStudios] = useState([]);
-  const [studioId, setStudioId] = useState(() => sessionStorage.getItem(CLIENT_KEY) || '');
+// "My board" for the studio picked in the top bar: the commitments opened in each month
+// (straight from the studio's commitments sheet) against what Leumit paid for.
+// It lives inside the same app as the sheets, as one more tab.
+export default function StudioBoard({ studioId, studioName, version, showToast }) {
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [board, setBoard] = useState(null);
-  const [tab, setTab] = useState('months');
-  const [toast, setToast] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const toastTimer = useRef(null);
   const reportFile = useRef(null);
-  const commitmentFile = useRef(null);
 
-  const showToast = useCallback((text, kind = 'ok') => {
-    setToast({ text, kind });
-    clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 5200);
-  }, []);
-
-  const reload = useCallback(async (nextStudio = studioId, nextYear = year) => {
-    const list = await api.get('/api/owner/studios');
-    setStudios(list);
-    if (!nextStudio) {
-      setBoard(null);
-      return list;
-    }
-    if (!list.some((studio) => studio.id === nextStudio)) {
-      sessionStorage.removeItem(CLIENT_KEY);
-      setStudioId('');
-      setBoard(null);
-      return list;
-    }
-    const data = await api.get(`/api/owner/studios/${nextStudio}?year=${nextYear}`);
+  const reload = useCallback(async () => {
+    const data = await api.get(`/api/owner/studios/${studioId}?year=${year}`);
     setBoard(data);
-    if (data.years?.length && !data.years.includes(nextYear)) setYear(data.years.at(-1));
-    return data;
+    if (data.years?.length && !data.years.includes(year)) setYear(data.years.at(-1));
   }, [studioId, year]);
 
+  // Reload when the studio or year changes, and when the sheet's commitments change.
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    reload()
-      .catch((error) => {
-        if (!cancelled) showToast(error.message, 'error');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reload, showToast]);
+    reload().catch((error) => showToast(error.message, 'error'));
+  }, [reload, version, showToast]);
 
-  function chooseStudio(id) {
-    sessionStorage.setItem(CLIENT_KEY, id);
-    setStudioId(id);
-    setTab('months');
-    setBoard(null);
-  }
-
-  function backToClients() {
-    sessionStorage.removeItem(CLIENT_KEY);
-    setStudioId('');
-    setBoard(null);
-  }
-
-  async function upload(kind, file) {
+  async function uploadReport(file) {
     const body = new FormData();
     body.append('file', file);
     try {
-      const summary = await api.post(`/api/owner/studios/${studioId}/${kind}`, body);
+      const summary = await api.post(`/api/owner/studios/${studioId}/report`, body);
       await reload();
-      if (kind === 'report') {
-        showToast(`נשמרו ${summary.imported} שורות מהדיווח ללאומית, ${summary.withDates} מהן עם תאריך`);
-        return;
-      }
-      const parts = [`נוספו ${summary.inserted}`, `עודכנו ${summary.updated}`];
-      if (summary.errors?.length) {
-        const details = summary.errors.slice(0, 3).map((item) => `שורה ${item.row}: ${item.message}`).join(' · ');
-        showToast(`${parts.join(', ')}. ${summary.errors.length} שגיאות. ${details}`, 'error');
-      } else {
-        showToast(parts.join(', '));
-      }
+      showToast(`נשמרו ${summary.imported} שורות מהדיווח ללאומית, ${summary.withDates} מהן עם תאריך`);
     } catch (error) {
       showToast(error.message, 'error');
     }
   }
 
   async function download(kind, month) {
-    const name = studio?.name || studioId;
+    const name = studioName || studioId;
     const paths = {
       registry: [`/api/owner/studios/${studioId}/registry?year=${year}`, `מאגר-${name}-${year}.xlsx`],
       month: [`/api/owner/studios/${studioId}/opened?year=${year}&month=${month}`, `התחייבויות-${name}-${formatMonthTab(month || '')}.xlsx`],
@@ -124,59 +66,19 @@ export default function OwnerBoard({ user, onLogout }) {
     }
   }
 
-  const studio = studios.find((item) => item.id === studioId);
   const years = board?.years?.includes(year) ? board.years : [...(board?.years || []), year].sort();
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="logo" aria-hidden="true"><span /><span /><span /></span>
-          <span>הלוח שלי{studio ? ` · ${studio.name}` : ''}</span>
-        </div>
-        {studio ? (
-          <button type="button" className="ghost" onClick={backToClients}><GridIcon />כל הלקוחות</button>
-        ) : null}
-        <div className="spacer" />
-        <span className="role role-owner">{user.display_name}</span>
-        <button type="button" className="ghost logout" onClick={onLogout}><LogoutIcon />יציאה</button>
-      </header>
-
-      {loading && !studios.length ? <div className="loading">טוען את הלוח...</div> : null}
-
-      {!loading || studios.length ? !studioId ? (
-        <main className="board-home">
-          <div className="board-home-inner">
-            <h1>בחרי לקוח</h1>
-            <p className="note">אצל כל לקוח רואים את ההתחייבויות שנפתחו, ומה מתוכן כבר דווח ללאומית.</p>
-            <div className="client-grid">
-              {studios.map((item) => (
-                <button key={item.id} type="button" className="client-card" onClick={() => chooseStudio(item.id)}>
-                  <span className="client-top">
-                    <span className="client-avatar" aria-hidden="true">{item.name?.trim().charAt(0)}</span>
-                    <span className="client-name">{item.name}</span>
-                  </span>
-                  <span className="client-stats">
-                    <span><b>{item.opened}</b>התחייבויות שנפתחו</span>
-                    <span><b>{item.reported}</b>שורות בדיווח ללאומית</span>
-                  </span>
-                  <span className="client-go">לפתיחת הלוח ←</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </main>
-      ) : (
-        <StudioSheet
-          board={board}
-          year={year}
-          years={years}
-          onYear={setYear}
-          onUpload={(kind) => (kind === 'report' ? reportFile : commitmentFile).current?.click()}
-          onDownload={download}
-        />
-      ) : null}
-
+    <>
+      <StudioSheet
+        key={studioId}
+        board={board?.studio?.id === studioId ? board : null}
+        year={year}
+        years={years}
+        onYear={setYear}
+        onUploadReport={() => reportFile.current?.click()}
+        onDownload={download}
+      />
       <input
         ref={reportFile}
         hidden
@@ -185,22 +87,10 @@ export default function OwnerBoard({ user, onLogout }) {
         onChange={(event) => {
           const file = event.target.files?.[0];
           event.target.value = '';
-          if (file) upload('report', file);
+          if (file) uploadReport(file);
         }}
       />
-      <input
-        ref={commitmentFile}
-        hidden
-        type="file"
-        accept=".xlsx,.xls,.csv,text/csv"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (file) upload('commitments', file);
-        }}
-      />
-      {toast ? <div className={`toast ${toast.kind === 'error' ? 'error' : ''}`}>{toast.text}</div> : null}
-    </div>
+    </>
   );
 }
 
@@ -253,9 +143,9 @@ function registryColumns(year) {
   ];
 }
 
-const LOCKED = 'הגיליון לקריאה בלבד. משנים אותו דרך ייבוא קובץ';
+const LOCKED = 'הלוח לקריאה בלבד. משנים התחייבויות בגיליון ההתחייבויות';
 
-function StudioSheet({ board, year, years, onYear, onUpload, onDownload }) {
+function StudioSheet({ board, year, years, onYear, onUploadReport, onDownload }) {
   const [sheet, setSheet] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
@@ -293,8 +183,7 @@ function StudioSheet({ board, year, years, onYear, onUpload, onDownload }) {
           </button>
           {menuOpen ? (
             <div className="menu-pop">
-              <button type="button" onClick={() => pick(() => onUpload('commitments'))}>ייבוא התחייבויות שנפתחו...</button>
-              <button type="button" onClick={() => pick(() => onUpload('report'))}>העלאת דיווח ללאומית...</button>
+              <button type="button" onClick={() => pick(onUploadReport)}>העלאת דיווח ללאומית...</button>
               <div className="menu-gap" />
               {!isRegistry && group ? (
                 <button type="button" onClick={() => pick(() => onDownload('month', activeSheet))}>
@@ -339,18 +228,8 @@ function StudioSheet({ board, year, years, onYear, onUpload, onDownload }) {
         ) : null}
       </div>
 
-      {!board ? <div className="loading">טוען...</div> : (
-        <Spreadsheet
-          key={`${year}:${activeSheet}`}
-          columns={columns}
-          rows={rows}
-          onCommit={async () => null}
-          onInfo={() => {}}
-        />
-      )}
-
-      <footer className="sheetbar">
-        <div className="tabs">
+      <div className="board-strip">
+        <div className="segmented board-tabs">
           {groups.map((item) => (
             <button
               key={item.month || 'none'}
@@ -361,13 +240,23 @@ function StudioSheet({ board, year, years, onYear, onUpload, onDownload }) {
               {item.month ? formatMonthTab(item.month) : 'בלי תאריך'}
             </button>
           ))}
-          {!groups.length ? <span className="tab-empty">אין התחייבויות ב{year}</span> : null}
-          <span className="tab-gap" />
+          {board && !groups.length ? <span className="tab-empty">אין התחייבויות ב{year}</span> : null}
           <button type="button" className={isRegistry ? 'tab active' : 'tab'} onClick={() => setSheet('registry')}>
             מאגר
           </button>
         </div>
-      </footer>
+      </div>
+
+      {!board ? <div className="loading">טוען...</div> : (
+        <Spreadsheet
+          key={`${year}:${activeSheet}`}
+          columns={columns}
+          rows={rows}
+          onCommit={async () => null}
+          onInfo={() => {}}
+        />
+      )}
+
     </>
   );
 }

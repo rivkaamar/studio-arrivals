@@ -154,15 +154,37 @@ export function useSheetEditing({ view, activeMonth, patients, reload, showToast
     return commitCommitment(row, column, value);
   }
 
-  function askDelete(row) {
-    const label = row.patient_name || row.name || row.commitment_number || 'השורה';
+  // Deleting rows, like Google Sheets. target: { indexes, rows } from the sheet:
+  // the row positions, and the saved rows among them.
+  function askDelete(target) {
+    const { indexes, rows } = target;
+    const label = (row) => row.patient_name || row.name || row.commitment_number || 'השורה';
+    if (view !== 'arrivals' && !rows.length) return;
+    let text;
+    if (view === 'arrivals') {
+      text = indexes.length === 1
+        ? `למחוק את שורה ${indexes[0] + 1}${rows[0] ? ` (${label(rows[0])})` : ''}? השורות שמתחתיה יעלו למעלה.`
+        : `למחוק ${indexes.length} שורות${rows.length ? `, ${rows.length} מהן עם הגעות` : ''}? השורות שמתחתיהן יעלו למעלה.`;
+    } else {
+      text = rows.length === 1 ? `למחוק את ${label(rows[0])}?` : `למחוק ${rows.length} שורות?`;
+    }
     askConfirm({
-      text: `למחוק את ${label}?`,
+      text,
       run: async () => {
         try {
-          if (view === 'arrivals') await api.del(`/api/arrivals/${row.id}`);
-          if (view === 'patients') await api.del(`/api/patients/${encodeURIComponent(row.id_number)}`);
-          if (view === 'commitments') await api.del(`/api/commitments/${encodeURIComponent(row.commitment_number)}`);
+          if (view === 'arrivals') {
+            await api.post('/api/arrivals/delete-rows', { month: activeMonth, rows: indexes });
+            for (const slot of indexes) forgetArrivalDraft(slot);
+          } else {
+            for (const row of rows) {
+              if (view === 'patients') await api.del(`/api/patients/${encodeURIComponent(row.id_number)}`);
+              if (view === 'commitments') await api.del(`/api/commitments/${encodeURIComponent(row.commitment_number)}`);
+            }
+          }
+        } catch (error) {
+          showToast(error.message, 'error');
+        }
+        try {
           await reload();
         } catch (error) {
           showToast(error.message, 'error');

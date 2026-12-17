@@ -364,6 +364,37 @@ export function deleteArrival(studio, id, actor) {
   return current;
 }
 
+// Deleting rows from a month's sheet, like Google Sheets: the arrivals on those rows go,
+// and every row below moves up to close the gap. Empty rows can be deleted too.
+export function deleteSheetRows(studio, monthInput, slotsInput, actor) {
+  const month = parseMonthInput(monthInput);
+  if (!month) throw httpError('חודש לא תקין');
+  if (!Array.isArray(slotsInput) || !slotsInput.length) throw httpError('לא נבחרו שורות');
+  const slots = [...new Set(slotsInput.map(parseSheetRow))].sort((a, b) => a - b);
+  const removed = new Set(slots);
+  const arrivals = all(
+    'SELECT id, date, patient_id, patient_name, sheet_row FROM arrivals WHERE studio_id = ? AND substr(date, 1, 7) = ? AND sheet_row IS NOT NULL',
+    studio,
+    month,
+  );
+  const deleted = arrivals.filter((arrival) => removed.has(arrival.sheet_row));
+  withTransaction(() => {
+    for (const arrival of deleted) {
+      run('DELETE FROM arrivals WHERE studio_id = ? AND id = ?', studio, arrival.id);
+      logChange(actor, studio, 'delete_arrival', arrival.id, arrival, null);
+    }
+    // Two steps, so no two rows hold the same slot in between: park the moving rows
+    // on negative slots, then bring them back up.
+    const moving = arrivals
+      .filter((arrival) => !removed.has(arrival.sheet_row))
+      .map((arrival) => ({ id: arrival.id, to: arrival.sheet_row - slots.filter((slot) => slot < arrival.sheet_row).length }))
+      .filter((arrival) => arrival.to !== arrivals.find((item) => item.id === arrival.id).sheet_row);
+    for (const arrival of moving) run('UPDATE arrivals SET sheet_row = ? WHERE id = ?', -1 - arrival.to, arrival.id);
+    for (const arrival of moving) run('UPDATE arrivals SET sheet_row = ? WHERE id = ?', arrival.to, arrival.id);
+  });
+  return { deleted: deleted.length, rows: slots.length };
+}
+
 // ---- absentees ----
 
 export function absenceQuery(studio, query) {

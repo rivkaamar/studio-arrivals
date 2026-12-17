@@ -18,6 +18,9 @@ export function asyncRoute(fn) {
   };
 }
 
+// The manager and the owner are one admin: the same sheets, the same board.
+export const isAdmin = (role) => role === 'manager' || role === 'owner';
+
 // Who made a change, for the change log.
 export const actor = (req) => req.user.username;
 
@@ -35,10 +38,10 @@ export const requireUser = asyncRoute((req, res, next) => {
   if (!session) throw httpError('נדרשת התחברות', 401);
   const { studio_id: ownStudio, ...user } = session;
   req.user = user;
-  // A secretary always works on her own studio. The manager picks one with X-Studio.
+  // A secretary always works on her own studio. The manager (or owner) picks one with X-Studio.
   if (ownStudio) {
     req.studio = ownStudio;
-  } else if (user.role === 'manager') {
+  } else if (isAdmin(user.role)) {
     const requested = String(req.headers['x-studio'] || '');
     req.studio = STUDIOS.some((studio) => studio.id === requested) ? requested : STUDIOS[0].id;
   } else {
@@ -58,7 +61,7 @@ export const requireSheet = (req, res, next) => {
 };
 
 export const requireManager = (req, res, next) => {
-  if (req.user.role !== 'manager') {
+  if (!isAdmin(req.user.role)) {
     next(httpError('הפעולה הזו שמורה למנהלת', 403));
     return;
   }
@@ -66,7 +69,7 @@ export const requireManager = (req, res, next) => {
 };
 
 export const requireOwner = (req, res, next) => {
-  if (req.user.role !== 'owner') {
+  if (!isAdmin(req.user.role)) {
     next(httpError('הלוח שמור לבעלת הסטודיו', 403));
     return;
   }

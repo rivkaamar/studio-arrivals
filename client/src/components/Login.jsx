@@ -52,7 +52,6 @@ export default function Login({ onSubmit, error }) {
           <button type="button" onClick={() => enterAs('mix')}>מזכירה · סטודיו מיקס</button>
           <button type="button" onClick={() => enterAs('beitar')}>מזכירה · ביתר 2</button>
           <button type="button" onClick={() => enterAs('manager')}>כניסה כמנהלת</button>
-          <button type="button" onClick={() => enterAs('owner')}>הלוח שלי</button>
         </div>
         ) : null}
       </form>

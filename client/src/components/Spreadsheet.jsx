@@ -12,7 +12,7 @@ export default function Spreadsheet({
   draft,
   blankRow,
   onCommit,
-  onDeleteRow,
+  onDeleteRows,
   onError,
   onInfo,
 }) {
@@ -37,6 +37,8 @@ export default function Spreadsheet({
   const [highlight, setHighlight] = useState(0);
   const [menuPos, setMenuPos] = useState(null);
   const [filler, setFiller] = useState(DEFAULT_ROWS);
+  // The right-click menu, like Google Sheets: { x, y, r1, r2 }.
+  const [rowMenu, setRowMenu] = useState(null);
   const scrollRef = useRef(null);
 
   const dataLast = draft ? rows.length : Math.max(rows.length - 1, 0);
@@ -99,6 +101,26 @@ export default function Spreadsheet({
     window.addEventListener('mouseup', stop);
     return () => window.removeEventListener('mouseup', stop);
   }, []);
+
+  useEffect(() => {
+    if (!rowMenu) return undefined;
+    const close = (event) => {
+      if (event.type === 'keydown' && event.key !== 'Escape') return;
+      if (event.target?.closest?.('.row-menu')) return;
+      setRowMenu(null);
+    };
+    const scroller = scrollRef.current;
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', close);
+    window.addEventListener('resize', close);
+    scroller?.addEventListener('scroll', close);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', close);
+      window.removeEventListener('resize', close);
+      scroller?.removeEventListener('scroll', close);
+    };
+  }, [rowMenu]);
 
   useEffect(() => {
     const cell = scrollRef.current?.querySelector(`[data-cell="${active.r}-${active.c}"]`);
@@ -172,6 +194,53 @@ export default function Spreadsheet({
     c2: mode === 'row' ? columns.length - 1 : Math.max(start.c, active.c),
   };
   const multi = range.r1 !== range.r2 || range.c1 !== range.c2;
+
+  // The sheet rows r1..r2 that hold something: saved rows, and the empty rows between them.
+  // The endless empty rows after the last one are not part of it.
+  function rowsToDelete(r1, r2) {
+    const indexes = [];
+    const saved = [];
+    for (let index = r1; index <= Math.min(r2, rows.length - 1); index += 1) {
+      const row = rows[index];
+      if (!row) continue;
+      indexes.push(index);
+      if (!row.draft) saved.push(row);
+    }
+    return { indexes, rows: saved };
+  }
+
+  function deleteRows(r1, r2) {
+    setRowMenu(null);
+    const target = rowsToDelete(r1, r2);
+    if (!target.indexes.length) {
+      onInfo?.('אין כאן שורות למחיקה');
+      return;
+    }
+    onDeleteRows?.(target);
+    gridRef.current?.focus();
+  }
+
+  // Right-click on a row number or a cell. Inside the selection the menu is for all its rows;
+  // elsewhere it selects that row (or cell) first, like Google Sheets.
+  function openRowMenu(event, index, columnIndex) {
+    if (!onDeleteRows) return;
+    event.preventDefault();
+    if (editing) commitText(editing, null);
+    let r1 = index;
+    let r2 = index;
+    if (index >= range.r1 && index <= range.r2 && (columnIndex == null || mode !== 'cell' || inRange(index, columnIndex))) {
+      r1 = range.r1;
+      r2 = range.r2;
+    } else if (columnIndex == null) {
+      setRowMode(true);
+      setActive({ r: index, c: active.c });
+    } else {
+      setRowMode(false);
+      setActive({ r: index, c: columnIndex });
+    }
+    setRowMenu({ x: event.clientX, y: event.clientY, r1, r2 });
+    gridRef.current?.focus();
+  }
 
   function inRange(r, c) {
     return r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2;
@@ -350,12 +419,8 @@ function startEdit(r, c, { via = 'cell', value } = {}) {
       startEdit(active.r, active.c);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      if (rowMode && row && !row.draft) {
-        if (range.r1 !== range.r2) {
-          onInfo?.('אפשר למחוק שורה אחת בכל פעם');
-          return;
-        }
-        onDeleteRow?.(row);
+      if (rowMode && onDeleteRows) {
+        deleteRows(range.r1, range.r2);
         return;
       }
       if (!isEditable(column, row)) return;
@@ -554,14 +619,9 @@ function startEdit(r, c, { via = 'cell', value } = {}) {
                   <tr key={row?.id ?? (row?.draft ? `draft-${row.slot ?? index}` : `empty-${index}`)}>
                     <td
                       className={`rowhead${rowInRange ? ' row-active' : ''}`}
-                      onMouseDown={(event) => {
-                        if (row?.draft) {
-                          event.preventDefault();
-                          return;
-                        }
-                        selectRow(event, index);
-                      }}
+                      onMouseDown={(event) => selectRow(event, index)}
                       onMouseEnter={() => dragOver(index, null)}
+                      onContextMenu={(event) => openRowMenu(event, index, null)}
                     >
                       {index + 1}
                     </td>
@@ -583,6 +643,7 @@ function startEdit(r, c, { via = 'cell', value } = {}) {
                           title={text}
                           onMouseDown={(event) => selectCell(event, index, columnIndex)}
                           onMouseEnter={() => dragOver(index, columnIndex)}
+                          onContextMenu={(event) => openRowMenu(event, index, columnIndex)}
                           onDoubleClick={() => {
                             if (!isFiller) startEdit(index, columnIndex);
                           }}
@@ -632,6 +693,22 @@ function startEdit(r, c, { via = 'cell', value } = {}) {
           }}
         />
       ) : null}
+      {rowMenu
+        ? createPortal(
+            <div
+              className="menu-pop row-menu"
+              role="menu"
+              style={{ top: Math.min(rowMenu.y, window.innerHeight - 70), right: Math.min(Math.max(8, window.innerWidth - rowMenu.x), window.innerWidth - 240) }}
+            >
+              <button type="button" role="menuitem" onClick={() => deleteRows(rowMenu.r1, rowMenu.r2)}>
+                {rowMenu.r1 === rowMenu.r2
+                  ? `מחיקת שורה ${rowMenu.r1 + 1}`
+                  : `מחיקת שורות ${rowMenu.r1 + 1}–${rowMenu.r2 + 1}`}
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
       {menuPos && suggestions.length
         ? createPortal(
             <div

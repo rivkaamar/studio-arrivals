@@ -57,3 +57,23 @@ test('status cells take the status color', () => {
   });
   expect(screen.getByText('✔ תקין').closest('td')).toHaveClass('st-ok');
 });
+
+test('right-click on a row number offers to delete it, like Google Sheets', async () => {
+  const saved = { id: 7, sheet_row: 0, date: '2026-11-23', patient_name: 'רונית אברהם', status: 'ok', status_label: '✔ תקין' };
+  const onDeleteRows = vi.fn();
+  renderSheet({ rows: [saved, emptyArrival(1)], onDeleteRows });
+  fireEvent.contextMenu(screen.getByText('1', { selector: 'td.rowhead' }), { clientX: 400, clientY: 100 });
+  await userEvent.click(screen.getByRole('menuitem', { name: 'מחיקת שורה 1' }));
+  expect(onDeleteRows).toHaveBeenCalledWith({ indexes: [0], rows: [saved] });
+});
+
+test('deleting a selection of rows sends all of them, empty rows included', async () => {
+  const saved = { id: 7, sheet_row: 0, date: '2026-11-23', patient_name: 'רונית אברהם', status: 'ok', status_label: '✔ תקין' };
+  const onDeleteRows = vi.fn();
+  renderSheet({ rows: [saved, emptyArrival(1)], onDeleteRows });
+  fireEvent.mouseDown(screen.getByText('1', { selector: 'td.rowhead' }), { button: 0 });
+  fireEvent.mouseDown(screen.getByText('2', { selector: 'td.rowhead' }), { button: 0, shiftKey: true });
+  fireEvent.contextMenu(screen.getByText('2', { selector: 'td.rowhead' }), { clientX: 400, clientY: 120 });
+  await userEvent.click(screen.getByRole('menuitem', { name: 'מחיקת שורות 1–2' }));
+  expect(onDeleteRows).toHaveBeenCalledWith({ indexes: [0, 1], rows: [saved] });
+});
