@@ -267,20 +267,86 @@ test('the owner board matches a Leumit report to opened commitments', async () =
   assert.equal(imported.status, 200);
 
   const board = await (await fetch(`${base}/api/owner/studios/inshape?year=2026`, { headers: auth(token) })).json();
-  const opened = board.groups.find((group) => group.month === '2026-09').opened[0];
+  const opened = board.groups.find((group) => group.month === '2026-09').opened.find((row) => row.commitment_number === '1228819573');
   assert.equal(opened.patient_name, 'הודיה חקקאין');
   assert.equal(opened.reported, 1);
   assert.equal(opened.in_report, true);
   const only = board.groups.find((group) => group.month === '2026-10').reportedOnly[0];
   assert.equal(only.commitment_number, '129617405');
   assert.equal(only.reported, 2);
-  assert.equal(board.registry[0].eligible, 'לא');
+  assert.equal(board.registry.find((row) => row.patient_id === '211744578').eligible, 'לא');
 
   const registry = await fetch(`${base}/api/owner/studios/inshape/registry?year=2026`, { headers: auth(token) });
   const registryBook = XLSX.read(Buffer.from(await registry.arrayBuffer()));
   const registryRows = XLSX.utils.sheet_to_json(registryBook.Sheets[registryBook.SheetNames[0]], { defval: '' });
-  assert.equal(registryRows[0]['מימשה זכאות'], 'לא');
-  assert.equal(registryRows[0]['ספטמבר 2026'], 'כן');
+  const hodaya = registryRows.find((row) => row['שם'] === 'הודיה חקקאין');
+  assert.equal(hodaya['מימשה זכאות'], 'לא');
+  assert.equal(hodaya['ספטמבר 2026'], 'כן');
+});
+
+test('deleting sheet rows removes their arrivals and moves the rows below up', async () => {
+  const token = await login('mix');
+  const headers = { ...auth(token), 'Content-Type': 'application/json' };
+  const add = async (day, row) => {
+    const response = await fetch(`${base}/api/arrivals`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ date: `${day}/03/2027`, patient_name: `שורה ${row}`, sheet_row: row }),
+    });
+    assert.equal(response.status, 201);
+  };
+  await add('01', 0);
+  await add('02', 1);
+  await add('03', 3); // row 2 stays empty
+  await add('04', 4);
+  const deleted = await fetch(`${base}/api/arrivals/delete-rows`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ month: '2027-03', rows: [1, 2] }),
+  });
+  assert.deepEqual(await deleted.json(), { deleted: 1, rows: 2 });
+  const state = await (await fetch(`${base}/api/state`, { headers: auth(token) })).json();
+  const march = state.arrivals
+    .filter((arrival) => arrival.date.startsWith('2027-03'))
+    .map((arrival) => [arrival.sheet_row, arrival.patient_name])
+    .sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(march, [[0, 'שורה 0'], [1, 'שורה 3'], [2, 'שורה 4']]);
+
+  // Leave the studio's sheet empty for the tests that expect it.
+  await fetch(`${base}/api/arrivals/delete-rows`, { method: 'POST', headers, body: JSON.stringify({ month: '2027-03', rows: [0, 1, 2] }) });
+});
+
+test('commitments imported into a studio sheet show on the board, and one admin sees both', async () => {
+  const manager = await login('manager');
+  const beitar = { ...auth(manager), 'X-Studio': 'beitar' };
+  const csv = Buffer.from('שם,ת.ז,טלפון,מספר התחייבות,סוג התחייבות,התחייבות מחודש\nגלית ביתר,301234567,050-1,B-9001,ילדים,12/2026\n', 'utf8');
+  const form = new FormData();
+  form.set('file', new File([csv], 'commitments.csv', { type: 'text/csv' }));
+  const imported = await fetch(`${base}/api/commitments/import`, { method: 'POST', headers: beitar, body: form });
+  assert.equal(imported.status, 200);
+  assert.equal((await imported.json()).inserted, 1);
+
+  // The manager opens the board without a second sign-in.
+  const board = await (await fetch(`${base}/api/owner/studios/beitar?year=2026`, { headers: auth(manager) })).json();
+  const december = board.groups.find((group) => group.month === '2026-12');
+  const row = december.opened.find((item) => item.commitment_number === 'B-9001');
+  assert.equal(row.patient_name, 'גלית ביתר');
+  assert.equal(row.phone, '050-1');
+  assert.equal(row.type_label, 'ילדים');
+  const studios = await (await fetch(`${base}/api/owner/studios`, { headers: auth(manager) })).json();
+  assert.ok(studios.find((studio) => studio.id === 'beitar').opened >= 1);
+
+  // Deleting it from the sheet takes it off the board.
+  const removed = await fetch(`${base}/api/commitments/B-9001`, { method: 'DELETE', headers: beitar });
+  assert.equal(removed.status, 200);
+  const after = await (await fetch(`${base}/api/owner/studios/beitar?year=2026`, { headers: auth(manager) })).json();
+  assert.equal(after.groups.some((group) => group.opened.some((item) => item.commitment_number === 'B-9001')), false);
+
+  // The owner's sign-in opens the studio sheets too.
+  const owner = await login('owner');
+  const state = await (await fetch(`${base}/api/state`, { headers: { ...auth(owner), 'X-Studio': 'beitar' } })).json();
+  assert.equal(state.user.studio, 'beitar');
+  assert.equal(state.studios.length, 3);
 });
 
 test('arrivals download is an excel workbook for one month or the whole file', async () => {

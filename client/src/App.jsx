@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { api, downloadFile, getLinkKey, setStudio } from './api';
 import Login from './components/Login';
-import OwnerBoard from './components/OwnerBoard';
 import Spreadsheet from './components/Spreadsheet';
 import SheetTabs from './components/SheetTabs';
+import StudioBoard from './components/StudioBoard';
 import TopBar from './components/TopBar';
 import AbsencesDialog from './components/dialogs/AbsencesDialog';
 import ArrivalsExportDialog from './components/dialogs/ArrivalsExportDialog';
@@ -39,7 +39,8 @@ export default function App() {
   const [absenceMonth, setAbsenceMonth] = useState('11/2026');
   const [confirm, setConfirm] = useState(null);
 
-  const manager = state?.user.role === 'manager';
+  // The manager and the owner are one admin: every studio's sheets and the board, in one place.
+  const manager = state?.user.role === 'manager' || state?.user.role === 'owner';
   const patients = state?.patients || [];
   const studioRules = state?.studios?.find((studio) => studio.id === state?.user?.studio);
 
@@ -69,6 +70,10 @@ export default function App() {
     rows = layoutArrivals(state?.arrivals || [], activeMonth, editing.arrivalDrafts);
   }
   const activeReport = reportCounts(state?.arrivals || [], activeMonth);
+  // Changes whenever a commitment or patient changes, so the board reloads with the sheet.
+  const boardVersion = (state?.commitments || [])
+    .map((item) => `${item.commitment_number}:${item.patient_id}:${item.commitment_month}:${item.type}`)
+    .join('|') + `#${patients.length}`;
 
   async function switchStudio(id) {
     setStudio(id);
@@ -124,7 +129,6 @@ export default function App() {
   }
   if (!session.token) return <Login onSubmit={session.login} error={session.loginError} />;
   if (session.booting || !state) return <LoadingSheet />;
-  if (state.user.role === 'owner') return <OwnerBoard user={state.user} onLogout={session.logout} />;
 
   const dialogProps = { onClose: closeDialog, onError: showError };
 
@@ -155,6 +159,14 @@ export default function App() {
         </div>
       ) : null}
 
+      {view === 'board' && manager ? (
+        <StudioBoard
+          studioId={state.user.studio}
+          studioName={studioRules?.name}
+          version={boardVersion}
+          showToast={showToast}
+        />
+      ) : (
       <Spreadsheet
         key={`${view}:${view === 'arrivals' ? activeMonth : ''}`}
         columns={columns}
@@ -162,10 +174,11 @@ export default function App() {
         draft={draft}
         blankRow={view === 'arrivals' && editableSheet ? editing.blankArrival : undefined}
         onCommit={editing.commitCell}
-        onDeleteRow={editableSheet ? editing.askDelete : undefined}
+        onDeleteRows={editableSheet ? editing.askDelete : undefined}
         onError={showError}
         onInfo={(message) => showToast(message)}
       />
+      )}
 
       <SheetTabs
         view={view}
@@ -177,6 +190,7 @@ export default function App() {
         }}
         onAddMonth={addMonthTab}
         onView={setView}
+        showBoard={manager}
       />
 
       {dialog === 'absences' ? (

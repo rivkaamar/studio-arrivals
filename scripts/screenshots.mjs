@@ -66,11 +66,9 @@ await dialog.locator('.absence-summary').waitFor();
 await shot('absences');
 await dialog.getByRole('button', { name: 'סגירה' }).click();
 
-// The owner's board: what was opened, and what Leumit paid for.
-await page.getByRole('button', { name: 'יציאה' }).click();
-await signIn('הלוח שלי');
-await page.getByText('לפתיחת הלוח').first().click();
-await page.locator('.tab', { hasNotText: 'מאגר' }).first().click();
+// The board, a tab in the manager's app: what was opened, and what Leumit paid for.
+await page.getByRole('button', { name: 'הלוח שלי' }).click();
+await page.locator('.board-tabs .tab', { hasNotText: 'מאגר' }).first().click();
 await page.locator('[data-cell="0-0"]').click();
 await shot('owner-board');
 

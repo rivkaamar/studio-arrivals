@@ -1014,3 +1014,19 @@ p.note.board-pad {
 .import-problems { margin: 0 0 10px; }
 .import-problems summary { cursor: pointer; color: #b06000; }
 .import-problems ul { margin: 6px 0 0; padding-inline-start: 20px; font-size: 13px; color: #5f6368; max-height: 160px; overflow-y: auto; }
+
+/* The board's month tabs, under its toolbar. */
+.board-strip {
+  flex: none;
+  padding: 6px 12px;
+  background: #fff;
+  border-bottom: 1px solid #dadce0;
+  overflow-x: auto;
+}
+.board-strip .segmented { flex-wrap: nowrap; }
+.board-strip .board-tabs .tab { white-space: nowrap; flex: none; }
+
+/* Right-click menu on the sheet's rows. */
+.row-menu { position: fixed; inset-inline-start: auto; left: auto; z-index: 60; min-width: 220px; }
+.row-menu button { color: #b3261e; }
+.row-menu button:hover { background: #fce8e6; color: #b3261e; }

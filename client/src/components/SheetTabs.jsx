@@ -1,8 +1,8 @@
 import { formatMonthTab } from '../format';
 
 // The tabs under the sheet, like Google Sheets: a tab per month of arrivals,
-// "+" for the next month, then the patients and commitments sheets.
-export default function SheetTabs({ view, months, activeMonth, onMonth, onAddMonth, onView }) {
+// "+" for the next month, then the patients and commitments sheets, and the admin's board.
+export default function SheetTabs({ view, months, activeMonth, onMonth, onAddMonth, onView, showBoard }) {
   return (
     <footer className="sheetbar">
       <div className="tabs">
@@ -24,6 +24,14 @@ export default function SheetTabs({ view, months, activeMonth, onMonth, onAddMon
         <button type="button" className={view === 'commitments' ? 'tab active' : 'tab'} onClick={() => onView('commitments')}>
           התחייבויות
         </button>
+        {showBoard ? (
+          <>
+            <span className="tab-gap" />
+            <button type="button" className={view === 'board' ? 'tab active' : 'tab'} onClick={() => onView('board')}>
+              הלוח שלי
+            </button>
+          </>
+        ) : null}
       </div>
     </footer>
   );

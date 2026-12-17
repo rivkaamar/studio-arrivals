@@ -67,16 +67,16 @@ export function useSession({ onError }) {
   }, [token, reload, onError]);
 
   useEffect(() => {
-    if (!token || state?.user.role === 'owner') return undefined;
+    if (!token) return undefined;
     const timer = setInterval(() => {
       api.get('/api/state').then((data) => {
         // Ignore a poll that left before the manager switched studios.
-        if (data.user.role === 'manager' && getStudio() && data.user.studio !== getStudio()) return;
+        if (data.user.role !== 'secretary' && getStudio() && data.user.studio !== getStudio()) return;
         setState(data);
       }).catch(() => {});
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [token, state?.user.role]);
+  }, [token]);
 
   async function login(username, password) {
     setLoginError('');

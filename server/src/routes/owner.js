@@ -1,7 +1,7 @@
 import express from 'express';
 import { all, get, run, withTransaction } from '../db.js';
 import { httpError } from '../sheet.js';
-import { boardYears, buildOwnerBoard, monthTitle, normalizeId, parseType } from '../logic.js';
+import { boardYears, buildOwnerBoard, commitmentKey, monthTitle, normalizeId, parseType } from '../logic.js';
 import { openedWorkbook, readLeumitReport, readTable, registryBuffer } from '../excel.js';
 import { asyncRoute, upload, requireUser, requireOwner } from '../http/middleware.js';
 
@@ -21,12 +21,40 @@ export function ownerRoutes() {
     return year;
   }
 
-  function loadBoardSources(studioId) {
-    const commitments = all(
-      `SELECT commitment_number, patient_id, patient_name, phone, type, commitment_month
-       FROM opened_commitments WHERE studio_id = ? ORDER BY commitment_month, commitment_number`,
+  // The board's commitments are the studio's own commitments sheet (whatever came in through
+  // the sheet, an import, Google Sheets or the bot), plus any older list uploaded to the board only.
+  function boardCommitments(studioId) {
+    const sheet = all(
+      `SELECT c.commitment_number, c.patient_id, COALESCE(p.name, '') AS patient_name,
+         COALESCE(p.phone, '') AS phone, c.type, c.commitment_month
+       FROM commitments c
+       LEFT JOIN patients p ON p.studio_id = c.studio_id AND p.id_number = c.patient_id
+       WHERE c.studio_id = ?`,
       studioId,
     );
+    const uploaded = all(
+      `SELECT commitment_number, patient_id, patient_name, phone, type, commitment_month
+       FROM opened_commitments WHERE studio_id = ?`,
+      studioId,
+    );
+    const byKey = new Map(uploaded.map((row) => [commitmentKey(row.commitment_number), row]));
+    for (const row of sheet) {
+      const key = commitmentKey(row.commitment_number);
+      const older = byKey.get(key);
+      byKey.set(key, {
+        ...row,
+        patient_name: row.patient_name || older?.patient_name || '',
+        phone: row.phone || older?.phone || '',
+      });
+    }
+    return [...byKey.values()].sort((a, b) => (
+      String(a.commitment_month).localeCompare(String(b.commitment_month))
+      || String(a.commitment_number).localeCompare(String(b.commitment_number), 'en')
+    ));
+  }
+
+  function loadBoardSources(studioId) {
+    const commitments = boardCommitments(studioId);
     const reports = all(
       `SELECT commitment_number, id_number, person_name, dates, uploaded_at
        FROM leumit_lines WHERE studio_id = ?`,
@@ -41,11 +69,10 @@ export function ownerRoutes() {
   router.get('/api/owner/studios', requireUser, requireOwner, asyncRoute((req, res) => {
     const studios = all(
       `SELECT id, name,
-         (SELECT COUNT(*) FROM opened_commitments c WHERE c.studio_id = studios.id) AS opened,
          (SELECT COUNT(*) FROM leumit_lines l WHERE l.studio_id = studios.id) AS reported
        FROM studios
        ORDER BY CASE id WHEN 'inshape' THEN 1 WHEN 'mix' THEN 2 WHEN 'beitar' THEN 3 ELSE 4 END`,
-    );
+    ).map((studio) => ({ ...studio, opened: boardCommitments(studio.id).length }));
     res.json(studios);
   }));
 

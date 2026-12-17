@@ -283,6 +283,8 @@ function ensureBoard() {
   for (const studio of STUDIOS) insertStudio.run(studio.id, studio.name);
   ensureSecretaries();
 
+  // The board is now a tab in the admin's app, so the owner's badge names her role, not the board.
+  db.prepare("UPDATE users SET display_name = 'מנהלת' WHERE username = 'owner' AND display_name = 'הלוח שלי'").run();
   if (db.prepare('SELECT username FROM users WHERE username = ?').get('owner')) return;
   const dev = process.env.NODE_ENV !== 'production' || process.env.STUDIO_SEED === 'demo';
   const password = dev ? 'owner' : (process.env.STUDIO_OWNER_PASSWORD || '');
@@ -291,7 +293,7 @@ function ensureBoard() {
     'owner',
     hashPassword(password),
     'owner',
-    'הלוח שלי',
+    'מנהלת',
   );
 }
 

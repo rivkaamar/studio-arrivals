@@ -1,10 +1,10 @@
 import express from 'express';
 import { STUDIOS, all, get, run, withTransaction } from '../db.js';
-import { absenceQuery, addArrival, addCommitment, addPatient, deleteArrival, deleteCommitment, deletePatient, httpError, loadState, recentChanges, requireCommitmentFields, updateArrival, updateCommitment, updatePatient } from '../sheet.js';
+import { absenceQuery, addArrival, addCommitment, addPatient, deleteArrival, deleteSheetRows, deleteCommitment, deletePatient, httpError, loadState, recentChanges, requireCommitmentFields, updateArrival, updateCommitment, updatePatient } from '../sheet.js';
 import { importGoogleWorkbook } from '../google-import.js';
 import { buildMonthlyReport, monthTitle, normalizeId, parseMonthInput } from '../logic.js';
 import { absenteesBuffer, arrivalsWorkbook, commitmentsTemplateBuffer, patientsTemplateBuffer, readTable, reportBuffer } from '../excel.js';
-import { asyncRoute, upload, requireUser, requireSheet, requireManager, actor } from '../http/middleware.js';
+import { asyncRoute, upload, requireUser, requireSheet, requireManager, actor, isAdmin } from '../http/middleware.js';
 
 // A studio's sheet: patients, commitments and arrivals, their imports and exports,
 // absences, the change log, and the empty templates.
@@ -12,7 +12,7 @@ export function sheetRoutes() {
   const router = express.Router();
 
   router.get('/api/state', requireUser, asyncRoute((req, res) => {
-    const studios = req.user.role === 'manager' ? STUDIOS : STUDIOS.filter((studio) => studio.id === req.studio);
+    const studios = isAdmin(req.user.role) ? STUDIOS : STUDIOS.filter((studio) => studio.id === req.studio);
     if (!req.studio) {
       res.json({ user: req.user, studios, patients: [], commitments: [], arrivals: [], months: [] });
       return;
@@ -182,6 +182,11 @@ export function sheetRoutes() {
     res.json({ ok: true });
   }));
 
+
+  // Delete whole rows of a month's sheet; the rows below move up.
+  router.post('/api/arrivals/delete-rows', requireUser, requireSheet, asyncRoute((req, res) => {
+    res.json(deleteSheetRows(req.studio, req.body.month, req.body.rows, actor(req)));
+  }));
 
   router.get('/api/arrivals/export', requireUser, requireSheet, asyncRoute((req, res) => {
     const state = loadState(req.studio);
